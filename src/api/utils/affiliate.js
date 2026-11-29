@@ -6,6 +6,12 @@ import {
   extractAwinMerchantId,
   isNonHumanExitRequest,
 } from './awinTracking.js'
+import {
+  GIGA_MERCHANT_ID,
+  germanGigaUrl,
+  gigaGermanClickUrl,
+  isGigaVendor,
+} from './gigaShop.js'
 import Product from '../../models/product.js'
 import Click from '../../models/click.js'
 import ProductInterest from '../../models/productInterest.js'
@@ -19,14 +25,28 @@ const router = express.Router()
  * with publisher id, merchant id and clickrefs). Shared with the audit script.
  */
 export async function buildVendorExitTarget(decodedUrl, { productId, uuid, from, vendor, vendorId, campaignId } = {}) {
-  // The link AWIN gave us for this offer is used as it is (no shop/domain rewrite);
-  // only our publisher id, merchant id and clickrefs are added.
-  return prepareAwinExitUrl(decodedUrl, {
+  let url = decodedUrl
+  // Giga's feed is often the Swiss shop (.ch / CHF). Reifexa is DE — land on .de
+  // while keeping merchant 9352 attribution.
+  const gigaOffer = isGigaVendor({ vendor, vendor_id: vendorId }) || String(vendorId) === GIGA_MERCHANT_ID
+  if (gigaOffer) {
+    try {
+      const parsed = new URL(decodedUrl)
+      const ued = parsed.searchParams.get('ued') || ''
+      const deDest = germanGigaUrl(ued)
+      if (deDest && process.env.AWIN_AFFILIATE_ID) {
+        url = gigaGermanClickUrl(process.env.AWIN_AFFILIATE_ID, deDest)
+      }
+    } catch {
+      // keep original deep link
+    }
+  }
+  return prepareAwinExitUrl(url, {
     productId,
     uuid,
     from,
     vendor,
-    vendorId,
+    vendorId: vendorId || (gigaOffer ? GIGA_MERCHANT_ID : ''),
     campaignId: campaignId || process.env.AWIN_CAMPAIGN_ID || '566',
     affiliateId: process.env.AWIN_AFFILIATE_ID,
   })

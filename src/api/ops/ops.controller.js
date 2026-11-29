@@ -11,6 +11,9 @@ import FeaturedSettings from '../../models/FeaturedSettings.js';
 import { getLockState } from '../utils/importLock.js';
 import { sendAdminPush } from '../adminAlerts/adminAlerts.service.js';
 import { publishOpsEvent, subscribeOpsEvents } from './liveFeed.js';
+import affiliateCloak from '../utils/affiliateCloak.js';
+import { buildVendorExitTarget } from '../utils/affiliate.js';
+import { pollAwinTransactionsOnce } from '../adminAlerts/awinTransactionPoller.js';
 
 const SEASONS = ['Sommerreifen', 'Winterreifen', 'Ganzjahresreifen'];
 
@@ -640,6 +643,187 @@ async function homepagePayload(settings) {
 export async function homepageSession(_req, res) {
     const settings = await FeaturedSettings.findOne().lean();
     res.json(await homepagePayload(settings));
+}
+
+function publisherId() {
+    return process.env.AWIN_AFFILIATE_ID || process.env.AWIN_PUBLISHER_ID || '';
+}
+
+function inspectExitUrl(url, expectedA, expectedM) {
+    try {
+        const parsed = new URL(url);
+        const a = parsed.searchParams.get('a') || parsed.searchParams.get('awinaffid') || '';
+        const m = parsed.searchParams.get('m') || parsed.searchParams.get('awinmid') || '';
+        const clickref = parsed.searchParams.get('clickref') || '';
+        const problems = [];
+        if (!/(^|\.)awin1\.com$/i.test(parsed.hostname)) problems.push('not_awin_link');
+        if (!a) problems.push('publisher_id_missing');
+        else if (expectedA && a !== String(expectedA)) problems.push(`publisher_id_wrong:${a}`);
+        if (!m) problems.push('advertiser_id_missing');
+        else if (expectedM && m !== String(expectedM)) problems.push(`advertiser_id_mismatch:${m}`);
+        if (!/^rx-/.test(clickref)) problems.push('clickref_missing');
+        return { a, m, clickref, host: parsed.hostname, ok: problems.length === 0, problems };
+    } catch {
+        return { a: '', m: '', clickref: '', host: '', ok: false, problems: ['invalid_url'] };
+    }
+}
+
+export async function trackingHealth(_req, res) {
+    const now = new Date();
+    const today = berlinParts(now);
+    const from = berlinStart(today.y, today.m, today.d);
+    const expectedA = publisherId();
+    const [localClicks, awinClicks, pending, approved, declined, tiny, lastTx, devices, samples] = await Promise.all([
+        Click.countDocuments({ clicked_at: { $gte: from } }),
+        Click.countDocuments({ clicked_at: { $gte: from }, awin_affiliate_id: { $nin: [null, ''] } }),
+        AwinTransaction.countDocuments({
+            $and: [
+                { $or: [{ transactionDate: { $gte: from } }, { createdAt: { $gte: from } }] },
+                {
+                    $or: [
+                        { status: { $exists: false } },
+                        { status: null },
+                        { status: '' },
+                        { status: { $regex: /^pending$/i } },
+                    ],
+                },
+            ],
+        }),
+        AwinTransaction.countDocuments({
+            $or: [{ transactionDate: { $gte: from } }, { createdAt: { $gte: from } }],
+            status: { $regex: /^approved$/i },
+        }),
+        AwinTransaction.countDocuments({
+            $or: [{ transactionDate: { $gte: from } }, { createdAt: { $gte: from } }],
+            status: { $regex: /^declined$/i },
+        }),
+        AwinTransaction.countDocuments({
+            $or: [{ transactionDate: { $gte: from } }, { createdAt: { $gte: from } }],
+            commission: { $gt: 0, $lt: 1 },
+        }),
+        AwinTransaction.findOne().sort({ createdAt: -1 }).select('createdAt source merchantName saleAmount commission status clickRef').lean(),
+        AdminPushSubscription.countDocuments({ enabled: true, notifySales: true }),
+        Product.aggregate([
+            { $unwind: '$offers' },
+            { $match: { 'offers.affiliate_product_cloak_url': { $exists: true, $ne: '' } } },
+            { $sort: { average_rating: -1 } },
+            { $limit: 8 },
+            {
+                $project: {
+                    slug: 1,
+                    product_name: 1,
+                    vendor: '$offers.vendor',
+                    vendor_id: '$offers.vendor_id',
+                    token: '$offers.affiliate_product_cloak_url',
+                    merchant_deep_link: '$offers.merchant_deep_link',
+                },
+            },
+        ]),
+    ]);
+
+    const week = shiftDate(today.y, today.m, today.d, -6);
+    const lookback = berlinStart(week.y, week.m, week.d);
+    const [clicksByVendor, salesByVendor] = await Promise.all([
+        Click.aggregate([
+            { $match: { clicked_at: { $gte: lookback } } },
+            { $group: { _id: { id: { $ifNull: ['$vendor_id', '$awin_merchant_id'] }, name: { $ifNull: ['$vendor', 'Unknown'] } }, clicks: { $sum: 1 } } },
+        ]),
+        AwinTransaction.aggregate([
+            { $match: { $or: [{ transactionDate: { $gte: lookback } }, { createdAt: { $gte: lookback } }] } },
+            {
+                $group: {
+                    _id: { $ifNull: ['$merchantId', '$merchantName'] },
+                    sales: { $sum: 1 },
+                    commission: { $sum: { $ifNull: ['$commission', 0] } },
+                },
+            },
+        ]),
+    ]);
+    const saleMap = Object.fromEntries(salesByVendor.map((row) => [String(row._id || ''), row]));
+    const suspicious = clicksByVendor
+        .map((row) => {
+            const id = String(row._id?.id || '');
+            const sales = saleMap[id]?.sales || 0;
+            return {
+                vendor: row._id?.name || 'Unknown',
+                vendorId: id,
+                clicks: row.clicks,
+                sales,
+                commission: saleMap[id]?.commission || 0,
+            };
+        })
+        .filter((row) => row.clicks >= 8 && row.sales === 0)
+        .sort((a, b) => b.clicks - a.clicks)
+        .slice(0, 12);
+
+    const samplesOut = [];
+    for (const row of samples) {
+        const decoded = affiliateCloak.decodeAffiliateUrl(row.token);
+        let feedA = '';
+        let feedM = '';
+        try {
+            if (decoded) {
+                const u = new URL(decoded);
+                feedA = u.searchParams.get('a') || u.searchParams.get('awinaffid') || '';
+                feedM = u.searchParams.get('m') || u.searchParams.get('awinmid') || '';
+            }
+        } catch { /* ignore */ }
+        const exit = decoded
+            ? await buildVendorExitTarget(decoded, {
+                productId: String(row._id),
+                uuid: 'ops-check',
+                from: 'ops-tracking',
+                vendor: row.vendor,
+                vendorId: row.vendor_id,
+            })
+            : '';
+        const inspect = inspectExitUrl(exit, expectedA, row.vendor_id);
+        samplesOut.push({
+            product: row.product_name,
+            slug: row.slug,
+            vendor: row.vendor,
+            vendorId: row.vendor_id,
+            decoded: decoded || null,
+            merchantDeepLink: row.merchant_deep_link || '',
+            feedPublisherId: feedA,
+            feedMerchantId: feedM,
+            finalUrl: exit,
+            forcedA: inspect.a,
+            forcedM: inspect.m,
+            clickref: inspect.clickref,
+            ours: Boolean(expectedA) && inspect.a === String(expectedA),
+            problems: decoded ? inspect.problems : ['token_not_decodable'],
+        });
+    }
+
+    res.json({
+        timezone: TZ,
+        publisherId: expectedA || null,
+        config: {
+            publisherIdSet: Boolean(expectedA),
+            webhookConfigured: Boolean(process.env.AWIN_WEBHOOK_SECRET),
+            pollerConfigured: Boolean(process.env.AWIN_API_TOKEN && expectedA),
+            vapidConfigured: Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY),
+            cloakSecretSet: Boolean(process.env.AWIN_CLOAK_SECRET) && process.env.AWIN_CLOAK_SECRET !== 'dev-secret',
+        },
+        today: {
+            localClicks,
+            awinClicks,
+            pending,
+            approved,
+            declined,
+            tinyCommission: tiny,
+        },
+        lastTransaction: lastTx || null,
+        pushDevices: devices,
+        suspicious,
+        samples: samplesOut,
+    });
+}
+
+export async function refreshSales(_req, res) {
+    const r = await pollAwinTransactionsOnce();
+    res.json(r);
 }
 
 export async function updateHomepageSession(req, res) {

@@ -15,6 +15,8 @@ import {
     homepageSession,
     updateHomepageSession,
     stream,
+    trackingHealth,
+    refreshSales,
 } from './ops.controller.js';
 
 const router = express.Router();
@@ -26,6 +28,8 @@ router.get('/series', series);
 router.get('/transactions', transactions);
 router.get('/homepage', homepageSession);
 router.put('/homepage', updateHomepageSession);
+router.get('/tracking', trackingHealth);
+router.post('/tracking/refresh-sales', refreshSales);
 router.get('/jobs', jobs);
 router.post('/jobs/import', rerunImport);
 router.post('/jobs/feed-prices', runFeedPrices);

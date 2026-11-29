@@ -6,6 +6,7 @@ import app from './app.js'
 import { connectDB } from './config/db.js'
 import { ensureLeadTabs } from './api/utils/googleSheetLeads.js'
 import { ensureTempAdmin } from './api/ops/ensureTempAdmin.js'
+import { startAwinTransactionPoller } from './api/adminAlerts/awinTransactionPoller.js'
 
 const PORT = Number(process.env.PORT) || 8004
 const HOST = process.env.HOST || '127.0.0.1'
@@ -16,6 +17,10 @@ connectDB()
     console.error('❌ MongoDB bootstrap failed:', err?.message || err)
     Sentry.captureException(err)
   })
+
+// Sale import must not depend only on the cron process. The API process also
+// polls AWIN so ops/transactions fill even when `npm run cron` is down.
+startAwinTransactionPoller()
 
 // Promise errors nobody awaited: log and report instead of losing them.
 process.on('unhandledRejection', (reason) => {

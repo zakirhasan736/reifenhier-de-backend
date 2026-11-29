@@ -90,16 +90,22 @@ export function prepareAwinExitUrl(
   }
   if (!/awin1\.com$/i.test(parsed.hostname)) return url
 
+  // Always force OUR publisher id. Feed rows sometimes carry another
+  // publisher's `a=` / `awinaffid=`; keeping that sends the sale to them.
   const expectedA =
     affiliateId || process.env.AWIN_AFFILIATE_ID || ''
-  const currentA =
-    parsed.searchParams.get('a') || parsed.searchParams.get('awinaffid')
-  if (expectedA && !currentA) {
+  if (expectedA) {
     parsed.searchParams.set('a', String(expectedA))
+    if (parsed.searchParams.has('awinaffid')) {
+      parsed.searchParams.set('awinaffid', String(expectedA))
+    }
   }
 
-  if (vendorId && !parsed.searchParams.get('m')) {
-    parsed.searchParams.set('m', String(vendorId))
+  // Prefer the offer's merchant id when the deep link omitted `m`.
+  if (vendorId) {
+    if (!parsed.searchParams.get('m') && !parsed.searchParams.get('awinmid')) {
+      parsed.searchParams.set('m', String(vendorId))
+    }
   }
 
   const cid = String(campaignId || process.env.AWIN_CAMPAIGN_ID || '566')
