@@ -124,16 +124,9 @@ export function prepareAwinExitUrl(
   parsed.searchParams.set('clickref4', `cid${cid}`.slice(0, CLICKREF_MAX))
   parsed.searchParams.set('clickref5', slugTrack(from || 'web', 50))
 
-  parsed.searchParams.set('utm_source', 'reifexa')
-  parsed.searchParams.set('utm_medium', 'affiliate')
-  parsed.searchParams.set('utm_campaign', `reifen-${cid}`)
-  parsed.searchParams.set(
-    'utm_content',
-    slugTrack(vendor || vendorId || 'shop', 80)
-  )
-  if (productId) {
-    parsed.searchParams.set('utm_term', String(productId).slice(0, 80))
-  }
+  // Do not add utm_* here. AWIN already tags the merchant landing (awc, sv1,
+  // campaign id). Extra query params on pclick.php get copied onto the shop URL
+  // and Reifendirekt's bot check treats that as a scripted hop.
 
   return parsed.toString()
 }

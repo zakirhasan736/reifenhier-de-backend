@@ -29,4 +29,5 @@ test('prepareAwinExitUrl fills missing publisher and merchant ids', () => {
   const parsed = new URL(url)
   assert.equal(parsed.searchParams.get('a'), '2985775')
   assert.equal(parsed.searchParams.get('m'), '1234')
+  assert.equal(parsed.searchParams.get('utm_source'), null)
 })
