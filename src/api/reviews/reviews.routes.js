@@ -15,9 +15,15 @@ export const reviewRoutes = Router()
 export const reviewAdminRoutes = Router()
 const handle = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next)
 
+/**
+ * Stars + count for the footer / review tab: every real satisfaction rating.
+ * Only the written text needs approval (published) before it is shown
+ * anywhere; a star rating alone is not moderated content. Bug reports are
+ * not ratings and never count.
+ */
 reviewRoutes.get('/summary', handle(async (_req, res) => {
   const [summary] = await Review.aggregate([
-    { $match: { kind: 'satisfaction', published: true } },
+    { $match: { kind: 'satisfaction' } },
     { $group: { _id: null, count: { $sum: 1 }, average: { $avg: '$rating' } } },
     { $project: { _id: 0, count: 1, average: 1 } },
   ])
