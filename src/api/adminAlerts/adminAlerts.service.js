@@ -68,6 +68,14 @@ export async function sendAdminPush(kind, payload) {
 export async function notifyVendorClick({ productName, vendor, price, source, isAwinLink, merchantId }) {
   if (String(process.env.ADMIN_CLICK_ALERTS || 'on').toLowerCase() === 'off') return
   const warn = isAwinLink ? '' : '⚠️ KEIN AWIN-Link – Verkauf wird NICHT getrackt! '
+  publishOpsEvent({
+    type: 'click',
+    kind: 'admin_click',
+    vendor: vendor || 'Shop',
+    title: `Klick zu ${vendor || 'Shop'}`,
+    body: `${productName || 'Produkt'}${price ? ` · ${money(price)}` : ''}`,
+    isAwinLink: Boolean(isAwinLink),
+  })
   return sendAdminPush('click', {
     title: `🛒 Klick zu ${vendor || 'Shop'}${isAwinLink ? '' : ' ⚠️'}`,
     body: `${warn}${productName || 'Produkt'}${price ? ` · ${money(price)}` : ''}${source ? ` · ${source}` : ''}${merchantId ? ` · m=${merchantId}` : ''}`,
@@ -114,17 +122,21 @@ export async function recordAwinTransaction(tx, source, { silent = false } = {})
   // Webhook is first and has no status; don't overwrite a real status with blank.
   if (!doc.status && existing?.status) doc.status = existing.status
 
-  await AwinTransaction.updateOne(
+  const write = await AwinTransaction.updateOne(
     { transactionId: tx.transactionId },
     { $set: doc, $setOnInsert: { createdAt: now, source } },
     { upsert: true }
   )
+  // Only the call that actually inserted announces the sale (webhook and poller
+  // can see the same sale at the same moment).
+  const inserted = Boolean(write?.upsertedCount)
 
   const shop = merchantName || `Händler ${tx.merchantId || '?'}`
   const currency = tx.currency || existing?.currency || 'EUR'
   const commissionText = money(tx.commission ?? existing?.commission, currency)
   const amountText = money(tx.saleAmount ?? existing?.saleAmount, currency)
   if (!existing) {
+    if (!inserted) return { stored: true, isNew: false }
     if (silent) return { stored: true, isNew: true }
     const title = `Neuer Verkauf · ${shop}`
     const body = `Provision ${commissionText} · Umsatz ${amountText}`
