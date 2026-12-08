@@ -24,10 +24,14 @@ const BOT_UA_RE =
   /bot\b|bot\/|crawler|spider|crawl|slurp|google-inspectiontool|googleother|storebot-google|adsbot|mediapartners|google-read-aloud|feedfetcher|bingpreview|adidxbot|yandex|facebookexternalhit|meta-externalagent|whatsapp|skypeuripreview|ahrefs|semrush|chatgpt-user|perplexity|ccbot|diffbot|ia_archiver|screaming frog|lighthouse|pagespeed|gtmetrix|pingdom|uptimerobot|statuscake|headlesschrome|phantomjs|puppeteer|playwright|selenium|python-requests|python-urllib|aiohttp|httpx|axios\/|node-fetch|undici|curl\/|wget\/|libwww|java\/|okhttp|go-http-client|scrapy|postman|insomnia|reifexa-bounce/i
 
 /** True for crawlers, link previewers, monitors and scripted HTTP clients. */
+// Real phones whose model name contains "bot" (CUBOT …) must not be
+// mistaken for crawlers by the `bot\b` rule above.
+const BOT_FALSE_POSITIVE_RE = /cubot/gi
+
 export function isTrackingBot(ua) {
   const s = String(ua || '').trim()
   if (!s || s === 'unknown' || s.length < 20) return true
-  return BOT_UA_RE.test(s)
+  return BOT_UA_RE.test(s.replace(BOT_FALSE_POSITIVE_RE, ''))
 }
 
 /**
