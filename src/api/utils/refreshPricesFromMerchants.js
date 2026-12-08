@@ -63,9 +63,41 @@ export function mainProductPrice(html) {
     return parsed.price > 0 ? parsed.price : undefined;
 }
 
-async function fetchHtml(url) {
+/* ------------------------- Polite per-shop fetching ------------------------
+ * Product/offer concurrency used to send up to 6 requests at once to the same
+ * shop (reifen.com answers 429 and the price silently stays old). Now every
+ * shop gets ONE request at a time with a gap between them; other shops run in
+ * parallel. On 429/403/503 the gap for that shop doubles (max 8 s) and we wait
+ * Retry-After; after 5 refusals in a row that shop is skipped for this run.
+ */
+const HOST_GAP_MS = Math.max(100, Number(process.env.PRICE_REFRESH_HOST_GAP_MS || 400));
+const HOST_MAX_GAP_MS = 8000;
+const HOST_MAX_BLOCKS = 5;
+const hosts = new Map();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function hostState(url) {
+    let host = "";
+    try { host = new URL(url).hostname.replace(/^www\./, ""); } catch { /* bad url */ }
+    let st = hosts.get(host);
+    if (!st) {
+        st = { host, chain: Promise.resolve(), gap: HOST_GAP_MS, blocksInRow: 0, refused: 0, ok: 0, off: false };
+        hosts.set(host, st);
+    }
+    return st;
+}
+
+function retryAfterMs(h) {
+    if (!h) return 0;
+    const n = Number(h);
+    if (Number.isFinite(n)) return n * 1000;
+    const t = Date.parse(h);
+    return Number.isFinite(t) ? Math.max(0, t - Date.now()) : 0;
+}
+
+async function getOnce(url, st) {
     try {
-        const { data } = await axios.get(url, {
+        const res = await axios.get(url, {
             timeout: HTTP_TIMEOUT_MS,
             maxContentLength: MAX_HTML_BYTES,
             headers: {
@@ -73,14 +105,51 @@ async function fetchHtml(url) {
                 "User-Agent":
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36",
                 Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "de-DE,de;q=0.9",
             },
-            validateStatus: s => s >= 200 && s < 400,
+            validateStatus: () => true,
         });
-        if (typeof data !== "string") return undefined;
-        return data;
+        if ([403, 429, 503].includes(res.status)) {
+            st.blocksInRow++;
+            st.refused++;
+            st.gap = Math.min(st.gap * 2, HOST_MAX_GAP_MS);
+            if (st.blocksInRow >= HOST_MAX_BLOCKS) {
+                st.off = true;
+                console.warn(`\n⛔ ${st.host} refused ${st.blocksInRow} requests in a row (HTTP ${res.status}); skipping this shop for the rest of this run.`);
+            } else {
+                const wait = Math.min(Math.max(retryAfterMs(res.headers?.["retry-after"]), 15000 * st.blocksInRow), 120000);
+                console.warn(`\n⏳ ${st.host} answered ${res.status}; pausing it ${Math.round(wait / 1000)} s, next gap ${st.gap} ms.`);
+                await sleep(wait);
+            }
+            return undefined;
+        }
+        st.blocksInRow = 0;
+        // Slowly speed back up after a calm stretch.
+        if (++st.ok % 50 === 0) st.gap = Math.max(HOST_GAP_MS, Math.round(st.gap * 0.8));
+        if (res.status < 200 || res.status >= 400) return undefined;
+        return typeof res.data === "string" ? res.data : undefined;
     } catch {
         return undefined;
     }
+}
+
+export function fetchHtml(url) {
+    const st = hostState(url);
+    if (st.off) return Promise.resolve(undefined);
+    const run = st.chain.then(async () => {
+        if (st.off) return undefined;
+        try {
+            return await getOnce(url, st);
+        } finally {
+            await sleep(st.gap);
+        }
+    });
+    st.chain = run.catch(() => {});
+    return run;
+}
+
+export function shopFetchSummary() {
+    return [...hosts.values()].filter(h => h.host).map(h => `${h.host}: ${h.ok} ok, ${h.refused} refused${h.off ? " (stopped)" : ""}`);
 }
 
 
@@ -260,6 +329,7 @@ async function main() {
             `\n🎉 Done. Checked products: ${updated}, shop prices applied/changed: ${pricesChanged}, skipped: ${skipped}, ` +
             `rewritten by import meanwhile: ${raced}, total: ${total}${DRY_RUN ? " (dry-run)" : ""}${APPLY ? "" : " (verify only)"}`
         );
+        for (const line of shopFetchSummary()) console.log(`   ${line}`);
 
         await mongoose.disconnect();
     } catch (err) {

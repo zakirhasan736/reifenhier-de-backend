@@ -113,6 +113,8 @@ const ProductSchema = new mongoose.Schema({
   },
   reifen_com_price: Number,
   reifen_com_price_checked_at: Date,
+  // reifen.com detail scrape (ratings, gallery, EU label): last finished attempt
+  last_scraped_at: { type: Date, index: true },
   base_price: String,
   base_price_amount: String,
   base_price_text: String,
