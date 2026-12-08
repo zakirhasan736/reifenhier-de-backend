@@ -63,8 +63,41 @@ update_frontend() {
     say "Frontend: dependencies changed → npm ci"
     (cd "$FRONTEND" && npm ci)
   fi
-  say "Frontend: build"
-  (cd "$FRONTEND" && npm run build)
+  # Build next to the live site, not over it: `next build` into .next would
+  # delete the JS files the running server and every open page still use
+  # ("Failed to load chunk" in Sentry, broken pages for the whole build).
+  if ! grep -q "NEXT_DIST_DIR" "$FRONTEND"/next.config.* 2>/dev/null; then
+    # Older frontend without the build-folder switch: build in place as before.
+    say "Frontend: build (in place — merge the frontend chunk-recovery PR for zero-downtime builds)"
+    (cd "$FRONTEND" && npm run build) || return 1
+  else
+  say "Frontend: build into .next-build (live site keeps running)"
+  (
+    cd "$FRONTEND" || exit 1
+    rm -rf .next-build
+    # reuse the build cache so builds stay fast
+    if [ -d .next/cache ]; then mkdir -p .next-build && cp -a .next/cache .next-build/cache; fi
+    NEXT_DIST_DIR=.next-build npm run build
+  ) || { warn "Frontend build failed — the live site was not touched."; return 1; }
+  if [ ! -f "$FRONTEND/.next-build/BUILD_ID" ]; then
+    warn "Frontend build produced no BUILD_ID (does next.config read NEXT_DIST_DIR?). Live site not touched."
+    return 1
+  fi
+  say "Frontend: keep the previous JS/CSS files, swap in the new build"
+  (
+    cd "$FRONTEND" || exit 1
+    # Old file names stay available, so pages opened before the deploy can
+    # still load their chunks. Names are content hashes: nothing is overwritten.
+    if [ -d .next/static ]; then
+      cp -a --update=none .next/static/. .next-build/static/ 2>/dev/null || cp -an .next/static/. .next-build/static/ 2>/dev/null || true
+    fi
+    # drop carried-over files older than 14 days
+    find .next-build/static -type f -mtime +14 -delete 2>/dev/null || true
+    rm -rf .next-prev
+    if [ -d .next ]; then mv .next .next-prev; fi
+    mv .next-build .next
+  ) || { warn "Swapping the build folders failed — check $FRONTEND/.next"; return 1; }
+  fi
   local name; name="$(frontend_pm2_name)"
   if [ -n "$name" ]; then
     say "Frontend: restart pm2 '$name'"
