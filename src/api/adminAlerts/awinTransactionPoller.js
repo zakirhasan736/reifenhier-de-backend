@@ -40,6 +40,13 @@ async function fetchTransactions({ publisherId, token, start, end, dateType }) {
 
 let running = false
 
+/** Last poll result, shown on /ops so a missing or rejected token is visible. */
+const lastPoll = { at: null, ok: null, error: '', seen: 0, fresh: 0 }
+export function getAwinPollStatus() {
+  const configured = Boolean(process.env.AWIN_API_TOKEN && (process.env.AWIN_PUBLISHER_ID || process.env.AWIN_AFFILIATE_ID))
+  return { configured, ...lastPoll }
+}
+
 export async function pollAwinTransactionsOnce() {
   const token = process.env.AWIN_API_TOKEN
   const publisherId = process.env.AWIN_PUBLISHER_ID || process.env.AWIN_AFFILIATE_ID
@@ -67,15 +74,21 @@ export async function pollAwinTransactionsOnce() {
       }
     }
     if (fresh) console.log(`[AWIN poll] ${fresh} new transaction(s) (${seen} seen)`)
+    Object.assign(lastPoll, { at: new Date(), ok: true, error: '', seen, fresh })
     return { seen, fresh }
   } catch (err) {
     console.error('[AWIN poll] failed:', err?.message || err)
+    Object.assign(lastPoll, { at: new Date(), ok: false, error: String(err?.message || err).slice(0, 200), seen, fresh })
     return { error: err?.message }
   } finally {
     running = false
   }
 }
 
+/**
+ * Start in ONE process only (the API, src/server.js): the ops live feed is
+ * in-memory there, and two pollers could both see a new sale at once.
+ */
 export function startAwinTransactionPoller() {
   if (!process.env.AWIN_API_TOKEN) {
     console.warn('[AWIN poll] AWIN_API_TOKEN missing — sale polling disabled (webhook still works)')

@@ -12,6 +12,7 @@ import {
     unsubscribePush,
     testPush,
     pushStatus,
+    pushPrefs,
     homepageSession,
     updateHomepageSession,
     stream,
@@ -38,5 +39,6 @@ router.get('/push/status', pushStatus);
 router.post('/push/subscribe', subscribePush);
 router.post('/push/unsubscribe', unsubscribePush);
 router.post('/push/test', testPush);
+router.post('/push/prefs', pushPrefs);
 
 export default router;

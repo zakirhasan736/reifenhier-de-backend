@@ -13,7 +13,7 @@ import { sendAdminPush } from '../adminAlerts/adminAlerts.service.js';
 import { publishOpsEvent, subscribeOpsEvents } from './liveFeed.js';
 import affiliateCloak from '../utils/affiliateCloak.js';
 import { buildVendorExitTarget } from '../utils/affiliate.js';
-import { pollAwinTransactionsOnce } from '../adminAlerts/awinTransactionPoller.js';
+import { pollAwinTransactionsOnce, getAwinPollStatus } from '../adminAlerts/awinTransactionPoller.js';
 
 const SEASONS = ['Sommerreifen', 'Winterreifen', 'Ganzjahresreifen'];
 
@@ -299,8 +299,14 @@ export async function runShopPrices(_req, res) {
     res.json({ started: true, pid, job: 'shop-prices' });
 }
 
+const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
+
+/** Saves this device for owner alerts: sales AND clicks by default. */
 export async function subscribePush(req, res) {
     const { subscription, label = 'temp admin' } = req.body || {};
+    const existing = subscription?.endpoint
+        ? await AdminPushSubscription.findOne({ endpoint: subscription.endpoint }).select('notifySales notifyClicks').lean()
+        : null;
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
         return res.status(400).json({ error: 'invalid_subscription' });
     }
@@ -312,8 +318,9 @@ export async function subscribePush(req, res) {
                 keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
                 label: String(label).slice(0, 60),
                 userAgent: req.headers['user-agent'] || '',
-                notifySales: true,
-                notifyClicks: false,
+                // keep a device's own choice; new devices get everything
+                notifySales: bool(req.body?.notifySales, existing?.notifySales ?? true),
+                notifyClicks: bool(req.body?.notifyClicks, existing?.notifyClicks ?? true),
                 enabled: true,
                 updatedAt: new Date(),
             },
@@ -389,9 +396,31 @@ export function stream(req, res) {
     res.on('close', close);
 }
 
-export async function pushStatus(_req, res) {
-    const devices = await AdminPushSubscription.countDocuments({ enabled: true, notifySales: true });
-    res.json({ devices });
+/** Devices + this device's choices (?endpoint=) + whether AWIN sales sync works. */
+export async function pushStatus(req, res) {
+    const endpoint = String(req.query?.endpoint || '');
+    const [devices, mine] = await Promise.all([
+        AdminPushSubscription.countDocuments({ enabled: true }),
+        endpoint ? AdminPushSubscription.findOne({ endpoint }).select('notifySales notifyClicks enabled').lean() : null,
+    ]);
+    res.json({
+        devices,
+        device: mine ? { saved: true, notifySales: mine.notifySales !== false, notifyClicks: mine.notifyClicks !== false } : { saved: false },
+        salesSync: getAwinPollStatus(),
+        webhookConfigured: Boolean(process.env.AWIN_WEBHOOK_SECRET),
+    });
+}
+
+/** POST /push/prefs { endpoint, notifySales?, notifyClicks? } */
+export async function pushPrefs(req, res) {
+    const { endpoint, notifySales, notifyClicks } = req.body || {};
+    if (!endpoint) return res.status(400).json({ error: 'missing_endpoint' });
+    const set = { updatedAt: new Date() };
+    if (typeof notifySales === 'boolean') set.notifySales = notifySales;
+    if (typeof notifyClicks === 'boolean') set.notifyClicks = notifyClicks;
+    const r = await AdminPushSubscription.updateOne({ endpoint }, { $set: set });
+    if (!r.matchedCount) return res.status(404).json({ error: 'device_not_saved' });
+    res.json({ success: true });
 }
 
 const PRESETS = new Set(['today', 'yesterday', 'last7', 'last28', 'custom']);
