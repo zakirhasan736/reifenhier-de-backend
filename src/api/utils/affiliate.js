@@ -266,10 +266,59 @@ function setExitHeaders(res) {
  * Neutral vendor exit (adblock-resistant path name).
  * Prefer this over /out/ which EasyList often blocks.
  */
+/**
+ * A token that no longer decodes (cloak secret rotated, cached page from before a
+ * re-import, truncated URL) must not end at an error page: that shopper was on
+ * the way to buy. Rebuild the link from the product's current offer for the same
+ * vendor (or its cheapest offer).
+ */
+async function recoverOfferUrl(productId, vendorId, vendor) {
+  if (!productId || !/^[a-f0-9]{24}$/i.test(String(productId))) return null
+  try {
+    const product = await Product.findById(productId)
+      .select('offers affiliate_product_cloak_url product_affiliate_url cheapest_vendor')
+      .lean()
+    if (!product) return null
+    const offers = Array.isArray(product.offers) ? product.offers : []
+    const match =
+      offers.find(o => vendorId && String(o?.vendor_id) === String(vendorId)) ||
+      offers.find(o => vendor && o?.vendor === vendor) ||
+      (!vendorId && !vendor ? offers.find(o => o?.vendor_id === product.cheapest_vendor?.vendor_id) : null)
+    const candidates = match
+      ? [match.affiliate_product_cloak_url, match.original_affiliate_url]
+      : [product.affiliate_product_cloak_url, product.product_affiliate_url]
+    for (const c of candidates) {
+      if (!c) continue
+      const url = /^https?:\/\//i.test(c) ? c : affiliateCloak.decodeAffiliateUrl(c)
+      if (url && /^https?:\/\/(www\.)?awin1\.com\//i.test(url)) return url
+    }
+  } catch (err) {
+    console.error('[vendor exit] offer recovery failed:', err?.message || err)
+  }
+  return null
+}
+
 async function handleVendorExit(req, res, token) {
-  const decodedUrl = affiliateCloak.decodeAffiliateUrl(token)
+  const q = { ...req.query, ...req.body }
+  let decodedUrl = affiliateCloak.decodeAffiliateUrl(token)
   if (!decodedUrl) {
-    return res.status(404).send('Invalid or expired link')
+    decodedUrl = await recoverOfferUrl(q.product, q.vendorId, q.vendor)
+    if (decodedUrl) {
+      console.warn(`[vendor exit] undecodable token recovered from offer (product ${q.product}, vendor ${q.vendorId || q.vendor || '?'})`)
+    } else {
+      // Never a dead end: back to the product (or the list) so the shopper can try again.
+      const frontend = (process.env.FRONTEND_URL || 'https://www.reifexa.de').replace(/\/$/, '')
+      console.warn(`[vendor exit] undecodable token, no offer to recover (product ${q.product || '?'})`)
+      setExitHeaders(res)
+      try {
+        const product = q.product && /^[a-f0-9]{24}$/i.test(String(q.product))
+          ? await Product.findById(q.product).select('slug').lean()
+          : null
+        return res.redirect(302, product?.slug ? `${frontend}/produkte/${product.slug}` : `${frontend}/produkte`)
+      } catch {
+        return res.redirect(302, `${frontend}/produkte`)
+      }
+    }
   }
 
   const {
@@ -281,7 +330,7 @@ async function handleVendorExit(req, res, token) {
     brand = '',
     instruction = '',
     behavior = 'vendor_exit',
-  } = { ...req.query, ...req.body }
+  } = q
 
   const frontend = (process.env.FRONTEND_URL || 'https://www.reifexa.de').replace(
     /\/$/,
