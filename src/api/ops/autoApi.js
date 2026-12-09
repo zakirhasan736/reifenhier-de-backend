@@ -27,8 +27,16 @@ async function coverage() {
     Vehicle.aggregate([{ $match: withData }, { $unwind: '$fitments' }, { $group: { _id: null, from: { $min: '$fitments.yearFrom' }, to: { $max: '$fitments.yearTo' } } }]),
     Vehicle.aggregate([{ $match: withData }, { $unwind: '$fitments' }, { $match: { 'fitments.source': { $regex: `^${AI_SOURCE_PREFIX}` } } }, { $count: 'n' }]),
   ])
+  const [ver] = await Vehicle.aggregate([
+    { $match: { 'versions.0': { $exists: true } } },
+    { $project: { n: { $size: '$versions' }, s: { $sum: { $map: { input: '$versions', in: { $size: '$$this.sizes' } } } },
+      off: { $sum: { $map: { input: '$versions', in: { $size: { $filter: { input: '$$this.sizes', cond: { $eq: ['$$this.market', false] } } } } } } } } },
+    { $group: { _id: null, versions: { $sum: '$n' }, models: { $sum: 1 }, sizes: { $sum: '$s' }, off: { $sum: '$off' } } },
+  ])
   const a = agg[0] || {}
   const data = {
+    versions: ver?.versions || 0, modelsWithVersions: ver?.models || 0,
+    versionSizesNotSold: ver?.off || 0, versionSizes: ver?.sizes || 0,
     models, withSizes, reviewed, unreviewed: withSizes - reviewed, failed, visitorRequested: visitors,
     variants: a.variants || 0, records: a.records || 0, recordsWithIndex: a.withIndex || 0, aiRecords: aiRecords[0]?.n || 0,
     sizes: sizes.length, makes: makes.length, yearFrom: years[0]?.from || null, yearTo: years[0]?.to || null,

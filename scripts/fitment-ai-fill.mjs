@@ -10,14 +10,19 @@
  *   node scripts/fitment-ai-fill.mjs --step fill        # one step: catalogue | models | fill | rank
  *   node scripts/fitment-ai-fill.mjs --retry-failed     # ask again for models that got no sizes
  *   node scripts/fitment-ai-fill.mjs --from-year 1995   # older generations too (default 2000)
+ *   node scripts/fitment-ai-fill.mjs --step versions --target 5000   # engine/trim versions until 5,000 are stored
  *
  * Steps
- *   1 catalogue  load scripts/fitment-models-de.json (866 model names, 64 makes)
+ *   1 catalogue  load scripts/fitment-models-de.json (model names of 79 makes; step 2 adds the rest)
  *   2 models     ask the AI for every model of each make sold in Germany (adds missing
  *                models, estimates how common each one is)
  *   3 fill       per model: all generations with build years + factory tyre sizes
  *                (most common models first)
  *   4 rank       1 = most common model in Germany (plans give access to the top N)
+ *   5 versions   per generation: engine/trim versions ("2.0 TSI GTI, 180 kW") with their
+ *                standard + optional tyre sizes; each size is checked against the sizes
+ *                our shops sell (most common models first; only with --step versions
+ *                or --with-versions, because it is the biggest step)
  *
  * Records are stored as "KI-Vorschlag … bitte prüfen" and the model stays
  * "not reviewed" until an admin checks it on /admin-fitment. Reviewed models
@@ -31,8 +36,8 @@ import '../src/loadEnv.js'
 import { readFile } from 'node:fs/promises'
 import mongoose from 'mongoose'
 import { Vehicle, vehicleKey } from '../src/api/fitment/data.js'
-import { aiModelsForMake, aiModelFitments, usage, fitmentModel } from '../src/api/fitment/ai.js'
-import { saveAiFitments, recomputeRanks } from '../src/api/fitment/service.js'
+import { aiModelsForMake, aiModelFitments, aiGenerationVersions, usage, fitmentModel } from '../src/api/fitment/ai.js'
+import { saveAiFitments, recomputeRanks, cleanVersions, generationsOf, saveGenerationVersions, marketSizes, versionSource } from '../src/api/fitment/service.js'
 import { makeWeight } from '../src/api/fitment/makes.js'
 
 const args = process.argv.slice(2)
@@ -42,12 +47,14 @@ const STEP = arg('--step', 'all')
 const ONLY = arg('--make', '')
 const LIMIT = Number(arg('--limit', 0)) || Infinity
 const FROM_YEAR = Number(arg('--from-year', 2000))
+const TARGET = Number(arg('--target', 0)) || Infinity
 const CONCURRENCY = Math.max(1, Number(process.env.FITMENT_CONCURRENCY || 4))
 const PRICE_IN = Number(process.env.FITMENT_PRICE_IN || 1)
 const PRICE_OUT = Number(process.env.FITMENT_PRICE_OUT || 5)
 const CATALOGUE = new URL('./fitment-models-de.json', import.meta.url)
 
 let stopping = false
+let targetReached = false
 process.on('SIGINT', () => {
   if (stopping) process.exit(1)
   stopping = true
@@ -145,6 +152,48 @@ async function stepFill() {
   console.log(`   ${done} models asked · ${records} size records · ${empty} without sizes`)
 }
 
+/* 5 */
+const countVersions = async (match = {}) =>
+  (await Vehicle.aggregate([{ $match: match }, { $project: { n: { $size: { $ifNull: ['$versions', []] } } } }, { $group: { _id: null, n: { $sum: '$n' } } }]))[0]?.n || 0
+
+async function stepVersions() {
+  const market = await marketSizes()
+  const filter = { 'fitments.0': { $exists: true } }
+  if (onlyBrand) filter.key = { $regex: `^${onlyBrand}:` }
+  const rows = await Vehicle.find(filter, { make: 1, model: 1, rank: 1, fitments: 1, versionsAi: 1 }).sort({ rank: 1 }).lean()
+  const tasks = []
+  for (const row of rows) {
+    const done = new Set(row.versionsAi?.done || [])
+    const failed = new Set(row.versionsAi?.failed || [])
+    for (const g of generationsOf(row)) {
+      if (g.yearTo < FROM_YEAR || done.has(g.generation)) continue
+      if (failed.has(g.generation) && !has('--retry-failed')) continue
+      tasks.push({ row, g })
+    }
+  }
+  let total = await countVersions()
+  console.log(`\n⑤ Versions: ${tasks.length} generations to ask (most common models first) · ${total} versions stored · ${market.size} sizes sold by our shops${TARGET < Infinity ? ` · stop at ${TARGET}` : ''}`)
+  let done = 0, added = 0, offMarket = 0, sizes = 0
+  await pool(tasks, async ({ row, g }) => {
+    if (total >= TARGET) { stopping = true; targetReached = true; return }
+    try {
+      const r = await aiGenerationVersions(row.make, row.model, g.generation, g.yearFrom, g.yearTo)
+      const versions = r.unknown ? [] : cleanVersions(r.versions, { ...g, market, source: versionSource() })
+      if (!versions.length) {
+        await Vehicle.updateOne({ _id: row._id }, { $addToSet: { 'versionsAi.failed': g.generation }, $set: { 'versionsAi.at': new Date() } })
+      } else {
+        const n = await saveGenerationVersions(row._id, g.generation, versions)
+        added += n; total += n
+        for (const v of versions) for (const s of v.sizes) { sizes++; if (!s.market) offMarket++ }
+      }
+    } catch (err) {
+      console.log(`   ✗ ${row.make} ${row.model} · ${g.generation}: ${err.message}`)
+    }
+    if (++done % 20 === 0) console.log(`   ${done}/${tasks.length} generations · ${added} new versions (${total} total) · sizes not sold by our shops ${sizes ? Math.round((offMarket / sizes) * 100) : 0} % · ${line()}`)
+  })
+  console.log(`   ${done} generations asked · ${added} new versions · ${total} versions in total`)
+}
+
 async function status() {
   const [total, filled, failed, reviewed, waiting, visitors, agg, sizes, top] = await Promise.all([
     Vehicle.countDocuments(),
@@ -157,6 +206,11 @@ async function status() {
     Vehicle.distinct('fitments.size'),
     Vehicle.find({ 'fitments.0': { $exists: true } }).sort({ rank: 1 }).limit(6).select('make model').lean(),
   ])
+  const [versions, withVersions, offMarket] = await Promise.all([
+    countVersions(),
+    Vehicle.countDocuments({ 'versions.0': { $exists: true } }),
+    Vehicle.aggregate([{ $unwind: '$versions' }, { $unwind: '$versions.sizes' }, { $group: { _id: null, all: { $sum: 1 }, off: { $sum: { $cond: [{ $eq: ['$versions.sizes.market', false] }, 1, 0] } } } }]),
+  ])
   console.log(`
 Fahrzeugdatenbank
   models (Modellfamilien):  ${total}
@@ -165,6 +219,8 @@ Fahrzeugdatenbank
   AI found nothing:         ${failed}   (--retry-failed asks again)
   added by Searchlight:     ${visitors}
   generations / variants:   ${agg[0]?.variants || 0}
+  versions (engine/trim):   ${versions}   in ${withVersions} models
+  version sizes not sold by our shops: ${offMarket[0]?.all ? Math.round((offMarket[0].off / offMarket[0].all) * 100) : 0} %  (check these first)
   size records:             ${agg[0]?.records || 0}
   different tyre sizes:     ${sizes.length}
   most common: ${top.map((v) => `${v.make} ${v.model}`).join(', ') || '–'}
@@ -181,8 +237,9 @@ async function main() {
   if (STEP === 'all' || STEP === 'catalogue') await stepCatalogue()
   if ((STEP === 'all' || STEP === 'models') && budget()) await stepModels()
   if ((STEP === 'all' || STEP === 'fill') && budget()) await stepFill()
-  if (STEP !== 'catalogue') console.log(`\n④ Ranked ${await recomputeRanks()} models`)
-  console.log(`\n${stopping ? '⏸  Stopped' : budget() ? '✅ Done' : '⏸  AI call limit reached'} · ${line()}`)
+  if (STEP !== 'catalogue' && STEP !== 'versions') console.log(`\n④ Ranked ${await recomputeRanks()} models`)
+  if ((STEP === 'versions' || (STEP === 'all' && has('--with-versions'))) && budget()) await stepVersions()
+  console.log(`\n${targetReached ? `🎯 Target of ${TARGET} versions reached` : stopping ? '⏸  Stopped' : budget() ? '✅ Done' : '⏸  AI call limit reached'} · ${line()}`)
   await status()
 }
 
