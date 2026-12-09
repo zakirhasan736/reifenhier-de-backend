@@ -13,7 +13,7 @@ export function openApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'Reifexa Auto-API',
-      version: '1.2.0',
+      version: '1.3.0',
       description:
         'Vehicle → tyre-size data for the German market: models with their generations, build years and factory tyre sizes per axle, ' +
         'and the reverse search "which models use 205/55 R16?". Every request needs a bearer key AND must come from a server IP address ' +
@@ -82,8 +82,16 @@ export function openApiSpec() {
         get: {
           summary: 'Step 4: factory tyre sizes for make + model (+ build year)',
           operationId: 'listSizes',
-          parameters: [{ ...q('make', 'Make', 'VW'), required: true }, { ...q('model', 'Model family', 'Golf'), required: true }, q('year', 'Build year', '2018')],
+          parameters: [{ ...q('make', 'Make', 'VW'), required: true }, { ...q('model', 'Model family', 'Golf'), required: true }, q('year', 'Build year', '2018'), q('version', 'Engine/trim from /versions (Pro+)', '2.0 TSI GTI')],
           responses: { 200: { description: 'OK', content: { 'application/json': { example: { make: 'VW', model: 'Golf', year: 2018, verified: true, sizes: [{ size: '205/55 R16', variant: 'Golf 7 (5G)', yearFrom: 2012, yearTo: 2020, axle: 'both', loadIndex: '91', speedIndex: 'V', source: 'Geprüft von Reifexa' }] } } } }, 404: err('Model not in your plan'), 401: err('Invalid key'), 403: err('IP not approved') },
+        },
+      },
+      '/versions': {
+        get: {
+          summary: 'Engine/trim versions of a model (optional build year), each with standard and optional tyre sizes (Pro and Advanced)',
+          operationId: 'listVersions',
+          parameters: [{ ...q('make', 'Make', 'VW'), required: true }, { ...q('model', 'Model family', 'Golf'), required: true }, q('year', 'Build year', '2021')],
+          responses: { 200: { description: 'OK', content: { 'application/json': { example: { make: 'VW', model: 'Golf', year: 2021, count: 9, versions: [{ generation: 'Golf 8 (CD)', name: '2.0 TSI GTI', fuel: 'petrol', powerKw: 180, yearFrom: 2020, yearTo: 2026, verified: false, sizes: [{ size: '225/40 R18', axle: 'both', standard: true, loadIndex: '92', speedIndex: 'Y', soldInGermany: true }, { size: '235/35 R19', axle: 'both', standard: false, loadIndex: '91', speedIndex: 'Y', soldInGermany: true }] }] } } } }, 403: err('Versions need Pro or Advanced'), 404: err('Model not in your plan'), 401: err('Invalid key') },
         },
       },
       '/usage': {

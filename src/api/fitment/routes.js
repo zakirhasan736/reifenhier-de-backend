@@ -81,7 +81,8 @@ router.get('/stats', handle(async (_req, res) => {
       Vehicle.aggregate([{ $match: withData }, { $project: { n: { $size: '$fitments' }, v: { $size: { $setUnion: ['$fitments.variant', []] } } } }, { $group: { _id: null, records: { $sum: '$n' }, variants: { $sum: '$v' } } }]),
       Vehicle.distinct('fitments.size'),
     ])
-    statsCache = { at: Date.now(), data: { models, reviewed, variants: agg[0]?.variants || 0, records: agg[0]?.records || 0, sizes: sizes.length } }
+    const ver = await Vehicle.aggregate([{ $match: { 'versions.0': { $exists: true } } }, { $project: { n: { $size: '$versions' } } }, { $group: { _id: null, n: { $sum: '$n' } } }])
+    statsCache = { at: Date.now(), data: { models, reviewed, variants: agg[0]?.variants || 0, versions: ver[0]?.n || 0, records: agg[0]?.records || 0, sizes: sizes.length } }
   }
   res.set('Cache-Control', 'public, max-age=1800')
   res.json(statsCache.data)
@@ -286,6 +287,35 @@ router.get('/v1/years', handle(async (req, res) => {
   if (!row || (auth.plan.models && !(row.rank <= auth.plan.models))) return res.status(404).json({ error: 'model_not_in_plan' })
   res.json({ make: row.make, model: row.model, verified: Boolean(row.reviewed), years: yearsOf(row), generations: variantsOf(row), plan: auth.account.plan })
 }))
+const versionOut = (v, plan) => ({
+  generation: v.generation, name: v.name,
+  ...(v.fuel ? { fuel: v.fuel } : {}), ...(v.powerKw ? { powerKw: v.powerKw } : {}), ...(v.body ? { body: v.body } : {}),
+  yearFrom: v.yearFrom, yearTo: v.yearTo, verified: Boolean(v.reviewed),
+  sizes: v.sizes.map((x) => ({
+    size: x.size, axle: x.axle, standard: x.standard !== false,
+    ...(plan.indexes ? { loadIndex: x.loadIndex || null, speedIndex: x.speedIndex || null } : {}),
+    soldInGermany: Boolean(x.market),
+  })),
+})
+const versionsFor = (row, year) => {
+  const y = Number(year) || 0
+  return (row?.versions || []).filter((v) => !y || (v.yearFrom <= y && v.yearTo >= y))
+}
+
+// GET /v1/versions?make=VW&model=Golf&year=2021 – engine/trim versions with their sizes (Pro+)
+router.get('/v1/versions', handle(async (req, res) => {
+  const { make, model, year } = req.query
+  if (!make || !model || badText(make) || badText(model) || (year !== undefined && !/^\d{4}$/.test(String(year)))) {
+    return res.status(400).json({ error: 'invalid_query' })
+  }
+  const auth = await authorize(req, res); if (!auth) return
+  if (!auth.plan.versions) return res.status(403).json({ error: 'plan_upgrade_required', detail: 'Versions are part of Pro and Advanced.' })
+  const row = await findModel(make, model)
+  if (!row || (auth.plan.models && !(row.rank <= auth.plan.models))) return res.status(404).json({ error: 'model_not_in_plan' })
+  const list = versionsFor(row, year)
+  res.json({ make: row.make, model: row.model, year: year ? Number(year) : null, count: list.length, versions: list.map((v) => versionOut(v, auth.plan)), plan: auth.account.plan })
+}))
+
 // GET /v1/sizes?make=VW&model=Golf&year=2018 – factory tyre sizes for that car
 router.get('/v1/sizes', handle(async (req, res) => {
   const { make, model, year } = req.query
@@ -295,6 +325,14 @@ router.get('/v1/sizes', handle(async (req, res) => {
   const auth = await authorize(req, res); if (!auth) return
   const row = await findModel(make, model)
   if (!row || (auth.plan.models && !(row.rank <= auth.plan.models))) return res.status(404).json({ error: 'model_not_in_plan' })
+  // ?version=2.0 TSI GTI (Pro+) → the sizes of that engine/trim only
+  const version = typeof req.query.version === 'string' ? req.query.version.trim().slice(0, 80).toLowerCase() : ''
+  if (version) {
+    if (!auth.plan.versions) return res.status(403).json({ error: 'plan_upgrade_required', detail: 'Versions are part of Pro and Advanced.' })
+    const hits = versionsFor(row, year).filter((v) => v.name.toLowerCase() === version)
+    if (!hits.length) return res.status(404).json({ error: 'version_not_found' })
+    return res.json({ make: row.make, model: row.model, year: year ? Number(year) : null, version: hits[0].name, verified: hits.every((v) => v.reviewed), versions: hits.map((v) => versionOut(v, auth.plan)), plan: auth.account.plan })
+  }
   const records = fitmentsForYear(row, year)
   res.json({
     make: row.make, model: row.model, year: year ? Number(year) : null, verified: Boolean(row.reviewed),

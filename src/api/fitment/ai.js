@@ -142,6 +142,29 @@ export async function aiOneCar(make, model) {
   return { make: String(j.make || make).trim().slice(0, 40), model: String(j.model || model).trim().slice(0, 60), fitments: toFitments(j.generations, model) }
 }
 
+/**
+ * Engine / trim versions of ONE generation sold new in Germany, each with its
+ * standard tyre size(s) and optional sizes (wheel packages). Raw AI output;
+ * cleanVersions() in service.js validates it.
+ */
+export async function aiGenerationVersions(make, model, generation, yearFrom, yearTo) {
+  const j = await ask({
+    system: MARKET + ' You know engine/trim versions and their factory-approved (CoC) tyre sizes for cars sold in Germany.',
+    maxTokens: 6000,
+    prompt:
+      `Car: ${make} ${model}, generation "${generation}" (built ${yearFrom}–${yearTo}). ` +
+      `List its engine/trim versions sold new in Germany (max 20, most common first), named as German dealers do ` +
+      `(e.g. "1.5 TSI", "2.0 TDI", "GTI", "e-Golf", "M340i xDrive", "Long Range AWD"). For each: fuel ` +
+      `("petrol","diesel","hybrid","plugin-hybrid","electric","lpg","cng"), power in kW, body if it changes the sizes ` +
+      `(e.g. "Kombi", "Cabrio"; else omit), build years within ${yearFrom}–${yearTo}, and tyre sizes: the standard size(s) ` +
+      `with standard:true, and up to 4 optional factory sizes (bigger wheel packages) with standard:false. ${SIZE_RULES}\n` +
+      `If you do not know the versions of this generation, return {"unknown":true}.\n` +
+      `JSON: {"versions":[{"name":"2.0 TSI GTI","fuel":"petrol","powerKw":180,"yearFrom":2020,"yearTo":null,"sizes":[{"width":"225","height":"40","diameter":"18","loadIndex":"92","speedIndex":"Y","axle":"both","standard":true,"confidence":"high"}]}]}`,
+  })
+  if (!j || j.unknown) return { unknown: true, versions: [] }
+  return { unknown: false, versions: Array.isArray(j.versions) ? j.versions : [] }
+}
+
 function clamp(n) {
   const x = Math.round(Number(n))
   return Number.isFinite(x) ? Math.max(1, Math.min(100, x)) : 30
