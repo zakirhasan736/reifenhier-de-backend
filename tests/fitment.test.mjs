@@ -71,6 +71,11 @@ test('plans + openapi are public; plans list models by popularity', async () => 
 test('access request: paid plans need company and address', async (t) => {
   let created = null
   t.mock.method(Access, 'create', async (doc) => { created = doc; return doc })
+  // order alert (own push type) – no database in tests
+  const { default: AutoApiEvent } = await import('../src/models/autoApiEvent.js')
+  const { default: AdminPush } = await import('../src/models/adminPushSubscription.js')
+  t.mock.method(AutoApiEvent, 'create', async (d) => d)
+  t.mock.method(AdminPush, 'find', () => ({ lean: async () => [] }))
   const post = (body) => fetch(`${base}/access`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const ok = { plan: 'pro', email: 'a@firma.de', name: 'Max', ips: ['8.8.8.8'], acceptedTerms: data.termsVersion }
   assert.equal((await (await post(ok)).json()).field, 'company')

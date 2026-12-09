@@ -17,6 +17,8 @@ const adminPushSubscriptionSchema = new mongoose.Schema(
     // Which alerts this device wants
     notifySales: { type: Boolean, default: true },
     notifyClicks: { type: Boolean, default: true },
+    // Auto-API leads: checkout opened, order sent (devices saved before this field existed get them too)
+    notifyAutoApi: { type: Boolean, default: true },
     enabled: { type: Boolean, default: true },
     createdAt: { type: Date, default: Date.now },
     updatedAt: { type: Date, default: Date.now },

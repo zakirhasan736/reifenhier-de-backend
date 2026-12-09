@@ -13,7 +13,7 @@ export function openApiSpec() {
     openapi: '3.0.3',
     info: {
       title: 'Reifexa Auto-API',
-      version: '1.1.0',
+      version: '1.2.0',
       description:
         'Vehicle → tyre-size data for the German market: models with their generations, build years and factory tyre sizes per axle, ' +
         'and the reverse search "which models use 205/55 R16?". Every request needs a bearer key AND must come from a server IP address ' +
@@ -53,6 +53,37 @@ export function openApiSpec() {
             403: err('IP address not approved for this key, or size search not in your plan'),
             429: err('Daily limit reached'),
           },
+        },
+      },
+      '/makes': {
+        get: {
+          summary: 'Step 1 of a vehicle picker: makes in your plan (most common first)',
+          operationId: 'listMakes',
+          responses: { 200: { description: 'OK', content: { 'application/json': { example: { makes: [{ make: 'VW', models: 38 }, { make: 'BMW', models: 31 }], plan: 'pro' } } } }, 401: err('Invalid key'), 403: err('IP not approved'), 429: err('Daily limit reached') },
+        },
+      },
+      '/models': {
+        get: {
+          summary: 'Step 2: model families of a make with build-year span',
+          operationId: 'listModels',
+          parameters: [{ ...q('make', 'Make', 'VW'), required: true }],
+          responses: { 200: { description: 'OK', content: { 'application/json': { example: { models: [{ make: 'VW', model: 'Golf', verified: true, yearFrom: 1997, yearTo: 2026, generations: 5 }], plan: 'pro' } } } }, 400: err('make missing'), 401: err('Invalid key'), 403: err('IP not approved') },
+        },
+      },
+      '/years': {
+        get: {
+          summary: 'Step 3: build years and generations of a model',
+          operationId: 'listYears',
+          parameters: [{ ...q('make', 'Make', 'VW'), required: true }, { ...q('model', 'Model family', 'Golf'), required: true }],
+          responses: { 200: { description: 'OK', content: { 'application/json': { example: { make: 'VW', model: 'Golf', verified: true, years: [2024, 2023, 2022], generations: [{ variant: 'Golf 8 (CD)', yearFrom: 2019, yearTo: 2024 }] } } } }, 404: err('Model not in your plan'), 401: err('Invalid key'), 403: err('IP not approved') },
+        },
+      },
+      '/sizes': {
+        get: {
+          summary: 'Step 4: factory tyre sizes for make + model (+ build year)',
+          operationId: 'listSizes',
+          parameters: [{ ...q('make', 'Make', 'VW'), required: true }, { ...q('model', 'Model family', 'Golf'), required: true }, q('year', 'Build year', '2018')],
+          responses: { 200: { description: 'OK', content: { 'application/json': { example: { make: 'VW', model: 'Golf', year: 2018, verified: true, sizes: [{ size: '205/55 R16', variant: 'Golf 7 (5G)', yearFrom: 2012, yearTo: 2020, axle: 'both', loadIndex: '91', speedIndex: 'V', source: 'Geprüft von Reifexa' }] } } } }, 404: err('Model not in your plan'), 401: err('Invalid key'), 403: err('IP not approved') },
         },
       },
       '/usage': {

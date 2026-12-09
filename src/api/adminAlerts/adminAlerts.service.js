@@ -31,12 +31,13 @@ export async function sendAdminPush(kind, payload) {
   const filter = { enabled: true }
   if (kind === 'sale') filter.notifySales = true
   if (kind === 'click') filter.notifyClicks = true
+  if (kind === 'autoapi') filter.notifyAutoApi = { $ne: false }
 
   const subs = await AdminPushSubscription.find(filter).lean()
   let sent = 0
   let failed = 0
   let reason = ''
-  const urgency = kind === 'sale' || kind === 'test' ? 'high' : 'normal'
+  const urgency = kind === 'sale' || kind === 'test' || kind === 'autoapi' ? 'high' : 'normal'
   for (const sub of subs) {
     // push.service deletes gone endpoints from the customer collection only,
     // so clean ours up here too.

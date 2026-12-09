@@ -19,11 +19,13 @@ import {
     trackingHealth,
     refreshSales,
 } from './ops.controller.js';
+import { autoApiOverview } from './autoApi.js';
 
 const router = express.Router();
 
 router.use(requireAdmin);
 router.get('/stream', stream);
+router.get('/auto-api', autoApiOverview);
 router.get('/overview', overview);
 router.get('/series', series);
 router.get('/transactions', transactions);
