@@ -5,11 +5,12 @@ import ipaddr from 'ipaddr.js'
 import { rateLimit } from 'express-rate-limit'
 import { adminAuth } from '../../middleware/auth.js'
 import { Access, Vehicle, normalizeSize, normalizeFitment, validFitment, plans, termsVersion, vehicleKey, AI_SOURCE_PREFIX } from './data.js'
-import { withData, modelsForSize, recomputeRanks, saveAiFitments, cleanFitments } from './service.js'
+import { withData, modelsForSize, recomputeRanks, saveAiFitments, cleanFitments, findModel, fitmentsForYear } from './service.js'
 import { aiModelFitments } from './ai.js'
 import { openApiSpec } from './openapi.js'
 import { sendAutoApiRequest } from '../utils/gmailMailer.js'
 import { appendAutoApiRequest } from '../utils/googleSheetLeads.js'
+import { recordAutoApiEvent, notifyAutoApiOrder } from './leads.js'
 
 export const router = Router()
 export const adminRouter = Router()
@@ -126,6 +127,9 @@ router.post('/access', rateLimit({ limit: 20, windowMs: 3600000 }), handle(async
     ...billingData,
   })
 
+  // owner push + ops live feed (own alert type, separate from sales/clicks)
+  notifyAutoApiOrder({ plan, billing: billingData.billing, company: billingData.company, name: billingData.name, email: normalizedEmail, sid: body.sid })
+
   try {
     await sendAutoApiRequest({
       email: normalizedEmail,
@@ -152,6 +156,12 @@ router.post('/access', rateLimit({ limit: 20, windowMs: 3600000 }), handle(async
   res.status(202).json({ status: 'pending' })
 }))
 
+// Funnel step from /auto-api and the checkout (no personal data)
+router.post('/event', rateLimit({ limit: 120, windowMs: 3600000 }), handle(async (req, res) => {
+  const r = await recordAutoApiEvent(req)
+  res.status(r.ok ? 204 : 202).end()
+}))
+
 // "Passt z. B. auf" box on product and size pages (reviewed + AI records, flagged)
 router.get('/examples', handle(async (req, res) => {
   const limit = Math.min(12, Math.max(1, Number(req.query.limit) || 5))
@@ -166,6 +176,134 @@ router.get('/examples', handle(async (req, res) => {
       fitments: row.fitments.filter(record => record.size === found.size).slice(0, 2)
         .map(({ variant, yearFrom, yearTo, axle }) => ({ variant, yearFrom, yearTo, axle })),
     })),
+  })
+}))
+
+// ── Vehicle filter: make → model → build year (→ sizes) ─────────────────
+// Public catalogue for reifexa.de's own "Nach Auto" filter: names and build
+// years only (no tyre sizes – those stay behind /searchlight/car and the API).
+let catalogCache = null
+async function catalog() {
+  if (catalogCache && Date.now() - catalogCache.at < 3600000) return catalogCache.data
+  const rows = await Vehicle.find(withData).select('make model rank -_id').sort({ rank: 1 }).lean()
+  const byMake = new Map()
+  for (const r of rows) {
+    if (!byMake.has(r.make)) byMake.set(r.make, [])
+    const list = byMake.get(r.make)
+    if (!list.includes(r.model)) list.push(r.model)
+  }
+  const data = { makes: [...byMake].map(([make, models]) => ({ make, models })), models: rows.length }
+  catalogCache = { at: Date.now(), data }
+  return data
+}
+function yearsOf(row) {
+  const now = new Date().getUTCFullYear() + 1
+  const years = new Set()
+  for (const f of row?.fitments || []) for (let y = Math.max(f.yearFrom, 1980); y <= Math.min(f.yearTo, now); y++) years.add(y)
+  return [...years].sort((a, b) => b - a)
+}
+function variantsOf(row) {
+  const map = new Map()
+  for (const f of row?.fitments || []) {
+    const v = map.get(f.variant) || { variant: f.variant, yearFrom: f.yearFrom, yearTo: f.yearTo }
+    v.yearFrom = Math.min(v.yearFrom, f.yearFrom); v.yearTo = Math.max(v.yearTo, f.yearTo)
+    map.set(f.variant, v)
+  }
+  return [...map.values()].sort((a, b) => b.yearTo - a.yearTo)
+}
+router.get('/catalog', rateLimit({ limit: 300, windowMs: 3600000 }), handle(async (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=3600')
+  res.json(await catalog())
+}))
+router.get('/catalog/years', rateLimit({ limit: 600, windowMs: 3600000 }), handle(async (req, res) => {
+  const make = str(req.query.make, 100), model = str(req.query.model, 100)
+  if (!make || !model) return res.status(400).json({ error: 'invalid_query' })
+  const row = await findModel(make, model)
+  res.set('Cache-Control', 'public, max-age=3600')
+  if (!row) return res.json({ make, model, years: [], variants: [] })
+  res.json({ make: row.make, model: row.model, years: yearsOf(row), variants: variantsOf(row) })
+}))
+
+/**
+ * Key + IP + payment + daily quota for the v1 endpoints; counts one request.
+ * Sends the error response itself and returns null when access is refused.
+ */
+async function authorize(req, res) {
+  res.set('Cache-Control', 'no-store')
+  const token = req.get('authorization')?.match(/^Bearer (rfx_[a-f0-9]{64})$/)
+  const account = token && await Access.findOne({ keyHash: hash(token[1]), status: 'active' }).lean()
+  if (!account) { res.status(401).json({ error: 'invalid_key' }); return null }
+  if (!account.requestedIps.includes(sourceIp(req))) { res.status(403).json({ error: 'ip_not_allowed' }); return null }
+  const plan = plans[account.plan]
+  if (plan.price > 0 && account.paidUntil && new Date(account.paidUntil).getTime() + GRACE_MS < Date.now()) {
+    res.status(402).json({ error: 'payment_required' }); return null
+  }
+  const today = new Date().toISOString().slice(0, 10)
+  const used = await Access.findOneAndUpdate({
+    _id: account._id, status: 'active', keyHash: hash(token[1]),
+    $or: [{ usageDate: { $ne: today } }, { requests: { $lt: plan.daily } }],
+  }, [{ $set: { requests: { $cond: [{ $eq: ['$usageDate', today] }, { $add: ['$requests', 1] }, 1] }, usageDate: today, lastUsedAt: '$$NOW' } }],
+  { new: true, projection: { requests: 1 } })
+  if (!used) { res.status(429).json({ error: 'access_changed_or_daily_limit' }); return null }
+  res.set('X-RateLimit-Limit', String(plan.daily))
+  res.set('X-RateLimit-Remaining', String(Math.max(0, plan.daily - used.requests)))
+  return { account, plan }
+}
+const planFilter = plan => ({ ...withData, ...(plan.models ? { rank: { $lte: plan.models } } : {}) })
+const badText = v => v !== undefined && (typeof v !== 'string' || v.length > 100)
+
+// GET /v1/makes – makes in your plan, with number of models
+router.get('/v1/makes', handle(async (req, res) => {
+  const auth = await authorize(req, res); if (!auth) return
+  const rows = await Vehicle.aggregate([
+    { $match: planFilter(auth.plan) },
+    { $group: { _id: '$make', models: { $sum: 1 }, best: { $min: '$rank' } } },
+    { $sort: { best: 1 } },
+  ])
+  res.json({ makes: rows.map(r => ({ make: r._id, models: r.models })), plan: auth.account.plan })
+}))
+// GET /v1/models?make=VW – model families of a make with build-year span
+router.get('/v1/models', handle(async (req, res) => {
+  if (!req.query.make || badText(req.query.make)) return res.status(400).json({ error: 'invalid_query' })
+  const auth = await authorize(req, res); if (!auth) return
+  const brand = vehicleKey(req.query.make, 'x').split(':')[0]
+  const rows = await Vehicle.find({ ...planFilter(auth.plan), key: { $regex: `^${brand.replace(/[^a-z0-9]/g, '')}:` } })
+    .select('make model reviewed fitments.variant fitments.yearFrom fitments.yearTo -_id').sort({ rank: 1 }).lean()
+  res.json({
+    models: rows.map(r => {
+      const v = variantsOf(r)
+      return { make: r.make, model: r.model, verified: Boolean(r.reviewed), yearFrom: Math.min(...v.map(x => x.yearFrom)), yearTo: Math.max(...v.map(x => x.yearTo)), generations: v.length }
+    }),
+    plan: auth.account.plan,
+  })
+}))
+// GET /v1/years?make=VW&model=Golf – build years and generations
+router.get('/v1/years', handle(async (req, res) => {
+  const { make, model } = req.query
+  if (!make || !model || badText(make) || badText(model)) return res.status(400).json({ error: 'invalid_query' })
+  const auth = await authorize(req, res); if (!auth) return
+  const row = await findModel(make, model)
+  if (!row || (auth.plan.models && !(row.rank <= auth.plan.models))) return res.status(404).json({ error: 'model_not_in_plan' })
+  res.json({ make: row.make, model: row.model, verified: Boolean(row.reviewed), years: yearsOf(row), generations: variantsOf(row), plan: auth.account.plan })
+}))
+// GET /v1/sizes?make=VW&model=Golf&year=2018 – factory tyre sizes for that car
+router.get('/v1/sizes', handle(async (req, res) => {
+  const { make, model, year } = req.query
+  if (!make || !model || badText(make) || badText(model) || (year !== undefined && !/^\d{4}$/.test(String(year)))) {
+    return res.status(400).json({ error: 'invalid_query' })
+  }
+  const auth = await authorize(req, res); if (!auth) return
+  const row = await findModel(make, model)
+  if (!row || (auth.plan.models && !(row.rank <= auth.plan.models))) return res.status(404).json({ error: 'model_not_in_plan' })
+  const records = fitmentsForYear(row, year)
+  res.json({
+    make: row.make, model: row.model, year: year ? Number(year) : null, verified: Boolean(row.reviewed),
+    sizes: records.map(({ size, variant, yearFrom, yearTo, axle, loadIndex, speedIndex, source }) => ({
+      size, variant, yearFrom, yearTo, axle,
+      ...(auth.plan.indexes ? { loadIndex: loadIndex || null, speedIndex: speedIndex || null } : {}),
+      source: source.startsWith(AI_SOURCE_PREFIX) ? 'reifexa (KI, ungeprüft)' : source,
+    })),
+    plan: auth.account.plan,
   })
 }))
 

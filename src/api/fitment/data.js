@@ -85,17 +85,17 @@ export const plans = {
   free: {
     name: 'Free', price: 0, priceYearly: 0, models: 50, ips: 1, daily: 100,
     bySize: false, indexes: false, commercial: false,
-    features: ['Die 50 häufigsten Modelle in Deutschland', 'Alle Generationen mit Baujahren', 'Reifengrößen je Achse', '100 Anfragen pro Tag', '1 Server-IP', 'Zum Testen und für private Projekte'],
+    features: ['Die 50 häufigsten Modelle in Deutschland', 'Alle Generationen mit Baujahren', 'Reifengrößen je Achse', 'Fahrzeugauswahl: Marke → Modell → Baujahr → Größe', '100 Anfragen pro Tag', '1 Server-IP', 'Zum Testen und für private Projekte'],
   },
   pro: {
     name: 'Pro', price: 29, priceYearly: 290, models: 500, ips: 2, daily: 2500,
     bySize: true, indexes: true, commercial: true,
-    features: ['Die 500 häufigsten Modelle', 'Suche nach Reifengröße („Welche Autos fahren 205/55 R16?“)', 'Last- und Geschwindigkeitsindex', '2.500 Anfragen pro Tag', '2 Server-IPs', 'Kommerzielle Nutzung in eigenen Shops und Apps'],
+    features: ['Die 500 häufigsten Modelle', 'Fahrzeugauswahl: Marke → Modell → Baujahr → Größe', 'Suche nach Reifengröße („Welche Autos fahren 205/55 R16?“)', 'Last- und Geschwindigkeitsindex', '2.500 Anfragen pro Tag', '2 Server-IPs', 'Kommerzielle Nutzung in eigenen Shops und Apps'],
   },
   advanced: {
     name: 'Advanced', price: 79, priceYearly: 790, models: null, ips: 5, daily: 10000,
     bySize: true, indexes: true, commercial: true,
-    features: ['Alle Modelle der Datenbank, auch seltene', 'Suche nach Reifengröße', 'Last- und Geschwindigkeitsindex', 'Kennzeichnung geprüfter Datensätze', '10.000 Anfragen pro Tag', '5 Server-IPs', 'Priorisierter Support & Datenkorrekturen'],
+    features: ['Alle Modelle der Datenbank, auch seltene', 'Fahrzeugauswahl: Marke → Modell → Baujahr → Größe', 'Suche nach Reifengröße', 'Last- und Geschwindigkeitsindex', 'Kennzeichnung geprüfter Datensätze', '10.000 Anfragen pro Tag', '5 Server-IPs', 'Priorisierter Support & Datenkorrekturen'],
   },
 }
 

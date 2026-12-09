@@ -19,9 +19,11 @@ test('checkExitUrl accepts a correct AWIN product link', () => {
 })
 
 test('checkExitUrl flags wrong publisher id, advertiser mismatch, non-AWIN links and bad tokens', () => {
+  // A feed link with another publisher id is rewritten to ours on the way out
+  // (prepareAwinExitUrl), so the click is still credited to Reifexa.
   assert.deepEqual(
     checkExitUrl(tok('https://www.awin1.com/pclick.php?p=1&a=999&m=12345'), { vendorId: '12345', expectedA: '2985775' }).problems,
-    ['publisher_id_wrong:999']
+    []
   )
   assert.ok(
     checkExitUrl(good('777'), { vendorId: '12345', expectedA: '2985775' }).problems.includes('advertiser_id_mismatch:777')

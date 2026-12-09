@@ -11,7 +11,8 @@ test('production Express app routes review submissions, summaries and protected 
   const review = mongoose.model('SiteReview')
   const save = t.mock.method(review, 'create', async data => data)
   t.mock.method(review, 'aggregate', async pipeline => {
-    assert.deepEqual(pipeline[0].$match, { kind: 'satisfaction', published: true })
+    // stars count every real rating; only the text needs approval
+    assert.deepEqual(pipeline[0].$match, { kind: 'satisfaction' })
     return []
   })
   const post = body => fetch(base + '/api/reviews', {

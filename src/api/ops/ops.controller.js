@@ -305,7 +305,7 @@ const bool = (v, fallback) => (typeof v === 'boolean' ? v : fallback);
 export async function subscribePush(req, res) {
     const { subscription, label = 'temp admin' } = req.body || {};
     const existing = subscription?.endpoint
-        ? await AdminPushSubscription.findOne({ endpoint: subscription.endpoint }).select('notifySales notifyClicks').lean()
+        ? await AdminPushSubscription.findOne({ endpoint: subscription.endpoint }).select('notifySales notifyClicks notifyAutoApi').lean()
         : null;
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
         return res.status(400).json({ error: 'invalid_subscription' });
@@ -321,6 +321,7 @@ export async function subscribePush(req, res) {
                 // keep a device's own choice; new devices get everything
                 notifySales: bool(req.body?.notifySales, existing?.notifySales ?? true),
                 notifyClicks: bool(req.body?.notifyClicks, existing?.notifyClicks ?? true),
+                notifyAutoApi: bool(req.body?.notifyAutoApi, existing?.notifyAutoApi ?? true),
                 enabled: true,
                 updatedAt: new Date(),
             },
@@ -401,11 +402,11 @@ export async function pushStatus(req, res) {
     const endpoint = String(req.query?.endpoint || '');
     const [devices, mine] = await Promise.all([
         AdminPushSubscription.countDocuments({ enabled: true }),
-        endpoint ? AdminPushSubscription.findOne({ endpoint }).select('notifySales notifyClicks enabled').lean() : null,
+        endpoint ? AdminPushSubscription.findOne({ endpoint }).select('notifySales notifyClicks notifyAutoApi enabled').lean() : null,
     ]);
     res.json({
         devices,
-        device: mine ? { saved: true, notifySales: mine.notifySales !== false, notifyClicks: mine.notifyClicks !== false } : { saved: false },
+        device: mine ? { saved: true, notifySales: mine.notifySales !== false, notifyClicks: mine.notifyClicks !== false, notifyAutoApi: mine.notifyAutoApi !== false } : { saved: false },
         salesSync: getAwinPollStatus(),
         webhookConfigured: Boolean(process.env.AWIN_WEBHOOK_SECRET),
     });
@@ -413,11 +414,12 @@ export async function pushStatus(req, res) {
 
 /** POST /push/prefs { endpoint, notifySales?, notifyClicks? } */
 export async function pushPrefs(req, res) {
-    const { endpoint, notifySales, notifyClicks } = req.body || {};
+    const { endpoint, notifySales, notifyClicks, notifyAutoApi } = req.body || {};
     if (!endpoint) return res.status(400).json({ error: 'missing_endpoint' });
     const set = { updatedAt: new Date() };
     if (typeof notifySales === 'boolean') set.notifySales = notifySales;
     if (typeof notifyClicks === 'boolean') set.notifyClicks = notifyClicks;
+    if (typeof notifyAutoApi === 'boolean') set.notifyAutoApi = notifyAutoApi;
     const r = await AdminPushSubscription.updateOne({ endpoint }, { $set: set });
     if (!r.matchedCount) return res.status(404).json({ error: 'device_not_saved' });
     res.json({ success: true });
@@ -444,7 +446,7 @@ function bucketKey(date, hourly) {
 }
 
 /** Inclusive Berlin calendar window. `to` is the exclusive end instant. */
-function resolveRange(query, now = new Date()) {
+export function resolveRange(query, now = new Date()) {
     const preset = PRESETS.has(query.preset) ? query.preset : 'last7';
     const r = ranges(now);
     if (preset === 'today') return { preset, from: r.startToday, to: now, hourly: true };
