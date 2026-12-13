@@ -992,5 +992,72 @@
     "Urus",
     "Aventador",
     "Revuelto"
+  ],
+  "Zeekr": [
+    "001",
+    "X",
+    "7X"
+  ],
+  "Omoda": [
+    "5",
+    "E5",
+    "9"
+  ],
+  "Jaecoo": [
+    "7"
+  ],
+  "Hongqi": [
+    "E-HS9",
+    "HS5",
+    "H5"
+  ],
+  "Aiways": [
+    "U5",
+    "U6"
+  ],
+  "Maxus": [
+    "eDeliver 3",
+    "eDeliver 9",
+    "Mifa 9",
+    "T90 EV"
+  ],
+  "Dongfeng": [
+    "Voyah Free",
+    "Voyah Dream",
+    "Box"
+  ],
+  "VinFast": [
+    "VF 8",
+    "VF 9",
+    "VF 6"
+  ],
+  "Fisker": [
+    "Ocean"
+  ],
+  "Daihatsu": [
+    "Sirion",
+    "Cuore",
+    "Terios",
+    "Materia",
+    "Move"
+  ],
+  "Isuzu": [
+    "D-Max"
+  ],
+  "Iveco": [
+    "Daily"
+  ],
+  "MAN": [
+    "TGE"
+  ],
+  "Rolls-Royce": [
+    "Ghost",
+    "Cullinan",
+    "Spectre"
+  ],
+  "McLaren": [
+    "Artura",
+    "750S",
+    "GT"
   ]
 }

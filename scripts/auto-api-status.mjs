@@ -27,9 +27,10 @@ const [models, withSizes, reviewed, failed, visitors, top50, top500, agg, sizes,
   AutoApiEvent.aggregate([{ $match: { createdAt: { $gte: since } } }, { $group: { _id: '$type', n: { $sum: 1 }, visitors: { $addToSet: '$sid' } } }]).catch(() => []),
   Vehicle.aggregate([{ $match: withData }, { $unwind: '$fitments' }, { $match: { $or: [{ 'fitments.loadIndex': { $exists: false } }, { 'fitments.loadIndex': '' }] } }, { $count: 'n' }]),
 ])
+const [ver] = await Vehicle.aggregate([{ $match: { 'versions.0': { $exists: true } } }, { $project: { n: { $size: '$versions' } } }, { $group: { _id: null, n: { $sum: '$n' }, models: { $sum: 1 } } }])
 const a = agg[0] || {}
 const out = {
-  data: { models, withSizes, reviewed, unreviewedAi: withSizes - reviewed, aiFailed: failed, addedByVisitors: visitors, generations: a.variants, sizeRecords: a.records, recordsWithoutLoadIndex: noIndex[0]?.n || 0, distinctSizes: sizes.length, makes: byMake.length, years: years[0] ? `${years[0].from}–${years[0].to}` : '–' },
+  data: { versions: ver?.n || 0, modelsWithVersions: ver?.models || 0, models, withSizes, reviewed, unreviewedAi: withSizes - reviewed, aiFailed: failed, addedByVisitors: visitors, generations: a.variants, sizeRecords: a.records, recordsWithoutLoadIndex: noIndex[0]?.n || 0, distinctSizes: sizes.length, makes: byMake.length, years: years[0] ? `${years[0].from}–${years[0].to}` : '–' },
   planCoverage: { free: `${top50}/${plans.free.models}`, pro: `${top500}/${plans.pro.models}`, advanced: withSizes },
   makes: byMake.slice(0, 15).map(m => `${m._id}: ${m.models} Modelle (${m.reviewed} geprüft)`),
   topSizes: topSizes.map(s => `${s._id}: ${s.n} Modelle`),
@@ -42,6 +43,7 @@ else {
   console.log(`  Modellfamilien gesamt:      ${n(models)}  (mit Reifengrößen: ${n(withSizes)})`)
   console.log(`  Davon von euch geprüft:     ${n(reviewed)}   KI-Vorschläge ungeprüft: ${n(withSizes - reviewed)}   KI fehlgeschlagen: ${n(failed)}`)
   console.log(`  Generationen / Varianten:   ${n(a.variants)}`)
+  console.log(`  Versionen (Motor/Ausstattung): ${n(ver?.n)}  in ${n(ver?.models)} Modellen  (Ziel: 5.000+ → node scripts/fitment-ai-fill.mjs --step versions --target 5000)`)
   console.log(`  Reifengrößen-Zuordnungen:   ${n(a.records)}  (ohne Last-/Speedindex: ${n(noIndex[0]?.n)})`)
   console.log(`  Verschiedene Reifengrößen:  ${n(sizes.length)}   Marken: ${byMake.length}   Baujahre: ${out.data.years}`)
   console.log(`  Von Besuchern ergänzt:      ${n(visitors)}`)
