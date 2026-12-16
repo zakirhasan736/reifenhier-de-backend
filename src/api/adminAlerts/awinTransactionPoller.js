@@ -7,6 +7,13 @@
  *   AWIN_PUBLISHER_ID       (falls back to AWIN_AFFILIATE_ID) e.g. 2985775
  *   AWIN_POLL_MINUTES       default 10
  *   AWIN_POLL_LOOKBACK_DAYS default 3
+ *   AWIN_DEEP_SWEEP_DAYS    default 30 (daily catch-up, AWIN max window 31)
+ *
+ * Why the daily deep sweep: the 10-minute poll only asks for sales dated in
+ * the last 3 days. Shops that upload orders late (batch/offline tracking,
+ * weekend backlogs, manual adds) report sales with their ORIGINAL purchase
+ * date — older than 3 days at the moment they appear — so the short poll
+ * never saw them and they were missing from /ops, push and the stats.
  */
 import cron from 'node-cron'
 import { recordAwinTransaction, normaliseApiTx } from './adminAlerts.service.js'
@@ -47,14 +54,14 @@ export function getAwinPollStatus() {
   return { configured, ...lastPoll }
 }
 
-export async function pollAwinTransactionsOnce() {
+export async function pollAwinTransactionsOnce({ lookbackDays: lookbackOverride } = {}) {
   const token = process.env.AWIN_API_TOKEN
   const publisherId = process.env.AWIN_PUBLISHER_ID || process.env.AWIN_AFFILIATE_ID
   if (!token || !publisherId) return { skipped: 'not_configured' }
   if (running) return { skipped: 'already_running' }
   running = true
 
-  const lookbackDays = Math.min(Number(process.env.AWIN_POLL_LOOKBACK_DAYS || 3), 30)
+  const lookbackDays = Math.min(Number(lookbackOverride || process.env.AWIN_POLL_LOOKBACK_DAYS || 3), 31)
   const end = new Date()
   const start = new Date(end.getTime() - lookbackDays * 86400000)
   let seen = 0
@@ -98,6 +105,13 @@ export function startAwinTransactionPoller() {
   cron.schedule(`*/${minutes} * * * *`, () => {
     pollAwinTransactionsOnce().catch(() => {})
   })
+  // Daily deep sweep for late-reported sales (04:23 Berlin, outside the
+  // import/price jobs). Also once ~2 min after boot so a restart catches up.
+  const deepDays = Math.min(Math.max(Number(process.env.AWIN_DEEP_SWEEP_DAYS || 30), 4), 31)
+  cron.schedule('23 4 * * *', () => {
+    pollAwinTransactionsOnce({ lookbackDays: deepDays }).catch(() => {})
+  }, { timezone: 'Europe/Berlin' })
+  setTimeout(() => pollAwinTransactionsOnce({ lookbackDays: deepDays }).catch(() => {}), 120000)
   // First run shortly after boot
   setTimeout(() => pollAwinTransactionsOnce().catch(() => {}), 15000)
   console.log(`[AWIN poll] every ${minutes} min`)
