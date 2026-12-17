@@ -155,6 +155,6 @@ export function designName(row = {}, brand = '') {
   if (brand) s = s.replace(new RegExp(`^\\s*${brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*`, 'i'), '');
   for (const re of SPEC_TOKENS) s = s.replace(re, ' ');
   for (const c of COLOR_GROUPS) s = s.replace(new RegExp(`\\b(${c.re.source})[\\w-]*`, 'gi'), ' ');
-  s = s.replace(/\b(glänzend|glossy|gloss|matt|matte|hochglanz|front|lip|poliert|polished)\b/gi, ' ');
+  s = s.replace(/\b(high|glänzend|glossy|gloss|matt|matte|hochglanz|front|lip|poliert|polished|mirror|face|frontkopiert)\b/gi, ' ');
   return s.replace(/[|·,;/]+/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[\s-]+|[\s-]+$/g, '').trim();
 }

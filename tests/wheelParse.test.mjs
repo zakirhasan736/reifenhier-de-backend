@@ -55,5 +55,7 @@ test('isWheelRow keeps wheels, drops tyres and accessories', () => {
 test('design name strips brand, specs and colours', () => {
   assert.equal(designName({ product_name: 'Borbet Y 8x18 ET45 5x112 ML57,1 black glossy' }, 'Borbet'), 'Y')
   assert.equal(designName({ product_name: 'RONAL R70-blue 7,5x17 ET35 5x112 76,1 jetblack-matt' }, 'Ronal'), 'R70')
+  assert.equal(designName({ product_name: 'AEZ Straight 7x16 ET38 4x100 ML63,3 high gloss silver' }, 'AEZ'), 'Straight')
+  assert.equal(designName({ product_name: 'MAK Stockholm 8x18 ET45 5x112 Gunmetal Mirror Face' }, 'MAK'), 'Stockholm')
   assert.equal(pcdLabel(5, 114.3), '5x114,3')
 })
