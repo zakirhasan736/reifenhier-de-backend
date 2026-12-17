@@ -8,6 +8,7 @@ import "./api/utils/cron-job.js";
 import { startPriceAlertCron } from "./api/utils/priceAlertCron.js";
 import { startPushCampaignCron } from "./api/utils/pushCampaignCron.js";
 import { startReviewScraperCron } from "./api/utils/reviewScraperCron.js";
+import { startWheelImportCron } from "./api/wheels/import.js";
 import "./api/utils/cron-job-two.js";
 
 dotenv.config();
@@ -23,6 +24,7 @@ async function bootstrap() {
         startPriceAlertCron();
         startPushCampaignCron();
         startReviewScraperCron();
+        startWheelImportCron();
         // AWIN sale polling runs in the API process (src/server.js) only.
         console.log("[CRON] Cron jobs loaded (AWIN product import every 3 h, then shop prices for every product as the last step). Waiting for schedule...");
         setInterval(() => { }, 1 << 30);
