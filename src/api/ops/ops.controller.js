@@ -853,7 +853,8 @@ export async function trackingHealth(_req, res) {
 }
 
 export async function refreshSales(_req, res) {
-    const r = await pollAwinTransactionsOnce();
+    // Manual "refresh sales" on /ops: full 30-day window so late uploads show up.
+    const r = await pollAwinTransactionsOnce({ lookbackDays: 30 });
     res.json(r);
 }
 
