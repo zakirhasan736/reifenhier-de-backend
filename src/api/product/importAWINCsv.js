@@ -18,6 +18,8 @@ import { heartbeat } from "../utils/importLock.js";
 import { isCarTyreGroup, isValidVendor, isValidSecondCategory, isValidThirdCategory } from "../utils/validators.js";
 import { isReifenComRow, isReifenComOffer } from "../utils/reifenCom.js";
 import { detectCsvSeparator, parseAwinFeedMeta } from "../utils/awinCsv.js";
+import { isWheelRow } from "../wheels/parse.js";
+import { importWheelsFromRows, wheelsFromMainImportEnabled } from "../wheels/import.js";
 import { extractAwinAffiliateId, logAwinTrackingMismatch } from "../utils/awinTracking.js";
 import {
     collectFeedImages,
@@ -325,6 +327,7 @@ export async function getImportProgress(req, res) {
             updated: meta.updated || 0,
             lastStarted: meta.lastStarted,
             lastSuccess: meta.lastSuccess,
+            wheels: importStatus.wheels || null, // last wheel import from this feed
         });
     } catch (err) {
         res.status(500).json({ error: "Failed to fetch import status" });
@@ -353,9 +356,14 @@ export async function importAWINCsv(filePath) {
         vendors: [],
         skipReasons: { invalidSecondCategory: 0, missingThirdCategory: 0, missingEAN: 0 },
         reifenCom: { rows: 0, carTyreRows: 0, products: 0, noAwinLink: 0, rejectedCategories: {} },
+        wheels: null,
     });
     return new Promise((resolve, reject) => {
         const rows = [];
+        // Wheels (Felgen / Kompletträder) from the same mixed feed — collected
+        // here, imported into the Wheel collection after the tyres are done.
+        const wheelRows = [];
+        const collectWheels = wheelsFromMainImportEnabled();
         const vendorsFound = new Set();
         let rowCount = 0;
         let totalLines = 0;
@@ -409,6 +417,10 @@ export async function importAWINCsv(filePath) {
                 importStatus.progress = Math.round((rowCount / (importStatus.total || 1)) * 100);
 
                 if (row["merchant_name"]) vendorsFound.add(row["merchant_name"].trim());
+                if (collectWheels && isWheelRow(row, { dedicatedFeed: false })) {
+                    wheelRows.push({ ...row }); // copy: tyre parsing below mutates prices
+                    return; // a wheel is never a tyre product
+                }
                 if (isReifenComRow(row)) {
                     const rc = importStatus.reifenCom;
                     rc.rows++;
@@ -868,6 +880,16 @@ export async function importAWINCsv(filePath) {
                         },
                     }
                 );
+
+                // Wheels last, isolated: a wheel problem can never undo or block the tyre import.
+                if (collectWheels) {
+                    try {
+                        importStatus.wheels = await importWheelsFromRows(wheelRows, { source: "main-feed" });
+                    } catch (err) {
+                        importStatus.wheels = { error: err?.message || String(err), rows: wheelRows.length };
+                        console.error("[WHEELS] import from main feed failed:", err?.message || err);
+                    }
+                }
 
                 resolve();
               } catch (err) {

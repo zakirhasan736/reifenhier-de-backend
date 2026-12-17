@@ -1,10 +1,13 @@
 /**
  * Wheel import from AWIN product feeds.
  *
- *   AWIN_WHEEL_FEED_IDS=main          use the main AWIN_CSV_URL feed as is
- *                                     (mixed tyres + wheels; wheel rows are
- *                                     picked out by category + specs)
- *   AWIN_WHEEL_FEED_IDS=12345,67890   or only these wheel feeds
+ *   Main feed (default, no setting needed): the regular AWIN tyre import
+ *   (importAWINCsv) reads the same CSV once and hands every wheel row to
+ *   importWheelsFromRows() — so wheels arrive with every tyre import
+ *   (cron, manual upload, zip). AWIN_IMPORT_WHEELS=0 turns that off.
+ *
+ *   AWIN_WHEEL_FEED_IDS=12345,67890   optional extra wheel-only feeds,
+ *                                     imported by their own 6-hourly cron
  *                                     (AWIN → Toolbox → Create-a-Feed lists them)
  *   AWIN_CSV_URL                      used as template (apikey, cid, columns)
  *   AWIN_WHEEL_SCAN_ALL=1             also pick wheel rows out of every row
@@ -162,7 +165,11 @@ export const wheelImportStatus = { running: false, lastRun: null, lastResult: nu
 
 /** Import one CSV file. Removes wheels from the same shops that vanished from the feed. */
 export async function importWheelsFromFile(filePath, { dedicatedFeed = true, log = console.log } = {}) {
-  const rows = await readCsv(filePath);
+  return importWheelsFromRows(await readCsv(filePath), { dedicatedFeed, log });
+}
+
+/** Rows already read from a CSV (e.g. by the tyre import) → Wheel collection. */
+export async function importWheelsFromRows(rows, { dedicatedFeed = false, log = console.log, source = 'feed' } = {}) {
   const { docs, skipped } = buildWheelDocs(rows, { dedicatedFeed });
   const run = `run-${Date.now()}`;
   let upserted = 0;
@@ -175,12 +182,17 @@ export async function importWheelsFromFile(filePath, { dedicatedFeed = true, log
   }
   // Only clean up shops that were in this feed and only if it wasn't empty/broken.
   let removed = 0;
-  const vendors = [...new Set(rows.map((r) => String(r.merchant_id || '')).filter(Boolean))];
+  // only shops that actually had wheel rows in this file
+  const wheelRows = dedicatedFeed ? rows : rows.filter((r) => isWheelRow(r, { dedicatedFeed: false }));
+  const vendors = [...new Set(wheelRows.map((r) => String(r.merchant_id || '')).filter(Boolean))];
   if (docs.length >= 20 && vendors.length) {
     const r = await Wheel.deleteMany({ 'offers.vendor_id': { $in: vendors }, lastSeenRun: { $ne: run } });
     removed = r.deletedCount || 0;
   }
-  const result = { rows: rows.length, wheels: docs.length, skipped, upserted, removed, vendors: vendors.length };
+  const result = { source, rows: rows.length, wheels: docs.length, skipped, upserted, removed, vendors: vendors.length };
+  wheelImportStatus.lastRun = new Date();
+  wheelImportStatus.lastResult = result;
+  wheelImportStatus.lastError = null;
   log(`[WHEELS] ${JSON.stringify(result)}`);
   return result;
 }
@@ -212,10 +224,16 @@ export async function runWheelImport({ log = console.log } = {}) {
   }
 }
 
-/** Every 6 h at :41 (off the tyre import hours) when wheel feeds are configured. */
+/** Picks wheel rows while the tyre import streams the main CSV. */
+export function wheelsFromMainImportEnabled() {
+  return process.env.AWIN_IMPORT_WHEELS !== '0';
+}
+
+/** Every 6 h at :41 — only for extra wheel-only feeds; the main feed is handled by the tyre import. */
 export function startWheelImportCron() {
-  if (!process.env.AWIN_WHEEL_FEED_IDS) {
-    console.log('[WHEELS] AWIN_WHEEL_FEED_IDS not set – wheel import off');
+  const setting = String(process.env.AWIN_WHEEL_FEED_IDS || '').trim();
+  if (!setting || /^(main|all)$/i.test(setting)) {
+    console.log('[WHEELS] wheels are imported together with the main AWIN tyre import');
     return;
   }
   cron.schedule('41 */6 * * *', () => runWheelImport().catch(() => {}), { timezone: 'Europe/Berlin' });
