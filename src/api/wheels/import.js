@@ -1,7 +1,10 @@
 /**
  * Wheel import from AWIN product feeds.
  *
- *   AWIN_WHEEL_FEED_IDS=12345,67890   wheel feeds of joined advertisers
+ *   AWIN_WHEEL_FEED_IDS=main          use the main AWIN_CSV_URL feed as is
+ *                                     (mixed tyres + wheels; wheel rows are
+ *                                     picked out by category + specs)
+ *   AWIN_WHEEL_FEED_IDS=12345,67890   or only these wheel feeds
  *                                     (AWIN → Toolbox → Create-a-Feed lists them)
  *   AWIN_CSV_URL                      used as template (apikey, cid, columns)
  *   AWIN_WHEEL_SCAN_ALL=1             also pick wheel rows out of every row
@@ -183,17 +186,19 @@ export async function importWheelsFromFile(filePath, { dedicatedFeed = true, log
 }
 
 export async function runWheelImport({ log = console.log } = {}) {
-  const ids = String(process.env.AWIN_WHEEL_FEED_IDS || '')
-    .split(/[,\s]+/)
-    .filter((x) => /^\d+$/.test(x));
-  if (!ids.length) return { skipped: 'AWIN_WHEEL_FEED_IDS not set' };
+  const setting = String(process.env.AWIN_WHEEL_FEED_IDS || '').trim();
+  const useMain = /^(main|all)$/i.test(setting);
+  const ids = setting.split(/[,\s]+/).filter((x) => /^\d+$/.test(x));
+  if (!useMain && !ids.length) return { skipped: 'AWIN_WHEEL_FEED_IDS not set' };
   if (wheelImportStatus.running) return { skipped: 'already running' };
   wheelImportStatus.running = true;
   wheelImportStatus.lastRun = new Date();
   try {
-    const url = buildFeedUrl(parseFeedUrl(process.env.AWIN_CSV_URL), { fid: ids.join(',') });
+    const url = useMain ? process.env.AWIN_CSV_URL : buildFeedUrl(parseFeedUrl(process.env.AWIN_CSV_URL), { fid: ids.join(',') });
     const { file } = await downloadAwinFeed(url, { log });
-    const result = await importWheelsFromFile(file, { dedicatedFeed: process.env.AWIN_WHEEL_SCAN_ALL !== '1', log });
+    // A mixed feed must be filtered by category + specs; a pure wheel feed can trust its rows.
+    const dedicatedFeed = !useMain && process.env.AWIN_WHEEL_SCAN_ALL !== '1';
+    const result = await importWheelsFromFile(file, { dedicatedFeed, log });
     fs.promises.unlink(file).catch(() => {});
     wheelImportStatus.lastResult = result;
     wheelImportStatus.lastError = null;
