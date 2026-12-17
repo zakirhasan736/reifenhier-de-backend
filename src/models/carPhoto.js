@@ -26,6 +26,9 @@ const CarPhotoSchema = new mongoose.Schema(
     rear: Point,
     r: Number, // tyre radius, fraction of image width
     squash: { type: Number, default: 1 }, // vertical/horizontal ratio (slight 3/4 views)
+    rimR: Number, // visible rim radius of the original wheel, fraction of image width
+    rimInch: { type: Number, default: 17 }, // original rim size on the photo
+    body: { type: String, default: 'kompakt' }, // kleinwagen|kompakt|limousine|kombi|suv|van
     approvedBy: String,
   },
   { timestamps: true }

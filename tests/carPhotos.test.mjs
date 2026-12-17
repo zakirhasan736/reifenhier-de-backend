@@ -29,4 +29,7 @@ test('validPhoto requires Commons URLs, free licence and sane wheel marks', () =
   assert.ok(!validPhoto({ ...ok, license: 'CC BY-NC 4.0' }))
   assert.ok(!validPhoto({ ...ok, r: 0.5 }))
   assert.ok(!validPhoto({ ...ok, rear: { x: 1.4, y: 0.7 } }))
+  assert.ok(validPhoto({ ...ok, rimR: 0.05, rimInch: 18, body: 'suv' }))
+  assert.ok(!validPhoto({ ...ok, rimR: 0.09 }), 'rim larger than tyre')
+  assert.ok(!validPhoto({ ...ok, body: 'truck' }))
 })

@@ -116,7 +116,12 @@ const pub = (p) =>
     rear: p.rear,
     r: p.r,
     squash: p.squash || 1,
+    rimR: p.rimR || p.r * 0.66,
+    rimInch: p.rimInch || 17,
+    body: p.body || 'kompakt',
   };
+
+const BODIES = ['kleinwagen', 'kompakt', 'limousine', 'kombi', 'suv', 'van'];
 
 const inRange = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
 
@@ -131,11 +136,23 @@ export function validPhoto(b = {}) {
     isFreeLicense(b.license) &&
     ['front', 'rear'].every((k) => inRange(b[k]?.x, 0, 1) && inRange(b[k]?.y, 0, 1)) &&
     inRange(b.r, 0.01, 0.3) &&
-    (b.squash === undefined || inRange(b.squash, 0.5, 1.2))
+    (b.squash === undefined || inRange(b.squash, 0.5, 1.2)) &&
+    (b.rimR === undefined || (inRange(b.rimR, 0.005, 0.3) && b.rimR < b.r)) &&
+    (b.rimInch === undefined || inRange(b.rimInch, 13, 24)) &&
+    (b.body === undefined || BODIES.includes(b.body))
   );
 }
 
 export const router = Router();
+// all approved photos (small list) — powers the "Echtes Auto" picker
+router.get(
+  '/car-photos',
+  handle(async (_req, res) => {
+    const rows = await CarPhoto.find().sort({ make: 1, model: 1 }).limit(500).lean();
+    res.set('Cache-Control', 'public, max-age=900');
+    res.json({ photos: rows.map((p) => ({ key: p.key, ...pub(p) })) });
+  })
+);
 router.get(
   '/car-photo',
   handle(async (req, res) => {
@@ -193,10 +210,13 @@ adminRouter.put(
       rear: b.rear,
       r: b.r,
       squash: b.squash ?? 1,
+      rimR: b.rimR ?? b.r * 0.66,
+      rimInch: b.rimInch ?? 17,
+      body: b.body || 'kompakt',
       approvedBy: req.admin?.email || req.user?.email || 'ops',
     };
     const saved = await CarPhoto.findOneAndUpdate({ key: doc.key }, { $set: doc }, { upsert: true, new: true }).lean();
-    res.json(pub(saved));
+    res.json({ key: saved.key, ...pub(saved) });
   })
 );
 adminRouter.delete(
