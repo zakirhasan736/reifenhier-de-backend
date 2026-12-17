@@ -45,6 +45,12 @@ test('wheelFilter builds the expected Mongo query', () => {
   assert.ok(f.$or[0].name.test('Borbet Y 8x18'))
 })
 
+test('wheelFilter: missing or empty params add no price/ET limits', () => {
+  assert.deepEqual(wheelFilter({}), { minPrice: { $gt: 0 } })
+  assert.deepEqual(wheelFilter({ diameter: '18', et_min: '', price_max: '' }), { minPrice: { $gt: 0 }, diameter: { $in: [18] } })
+  assert.deepEqual(wheelFilter({ et_min: '0' }).et, { $gte: 0 })
+})
+
 test('toCard keeps top 3 offers without raw affiliate URLs', () => {
   const c = toCard({ slug: 's', offers: [{ price: 3, original_affiliate_url: 'x', vendor: 'c' }, { price: 1, vendor: 'a' }, { price: 2, vendor: 'b' }, { price: 4, vendor: 'd' }] })
   assert.deepEqual(c.offers.map((o) => o.vendor), ['a', 'b', 'c'])

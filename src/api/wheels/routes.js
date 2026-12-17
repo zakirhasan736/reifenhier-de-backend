@@ -7,7 +7,9 @@ export const router = Router();
 const handle = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
 
 const num = (v) => {
-  const n = Number(String(v ?? '').replace(',', '.'));
+  const t = String(v ?? '').trim();
+  if (!t) return undefined; // empty/missing param ≠ 0
+  const n = Number(t.replace(',', '.'));
   return Number.isFinite(n) ? n : undefined;
 };
 const list = (v) =>
