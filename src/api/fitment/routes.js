@@ -164,6 +164,28 @@ router.post('/event', rateLimit({ limit: 120, windowMs: 3600000 }), handle(async
 }))
 
 // "Passt z. B. auf" box on product and size pages (reviewed + AI records, flagged)
+// ── Size popularity for the public size directory (/reifen) ─────────────
+// Counts only: how many car models use each size. No makes/models/years —
+// those stay behind /examples (≤12 rows) and the paid API.
+let popularityCache = null
+export async function sizePopularity() {
+  if (popularityCache && Date.now() - popularityCache.at < 6 * 3600000) return popularityCache.data
+  const rows = await Vehicle.aggregate([
+    { $match: withData },
+    { $project: { sizes: { $setUnion: ['$fitments.size', []] } } },
+    { $unwind: '$sizes' },
+    { $group: { _id: '$sizes', models: { $sum: 1 } } },
+    { $sort: { models: -1 } },
+  ])
+  const data = { sizes: rows.filter(r => typeof r._id === 'string' && r._id).map(r => ({ size: r._id, models: r.models })) }
+  popularityCache = { at: Date.now(), data }
+  return data
+}
+router.get('/size-popularity', rateLimit({ limit: 120, windowMs: 3600000 }), handle(async (_req, res) => {
+  res.set('Cache-Control', 'public, max-age=21600')
+  res.json(await sizePopularity())
+}))
+
 router.get('/examples', handle(async (req, res) => {
   const limit = Math.min(12, Math.max(1, Number(req.query.limit) || 5))
   const found = await modelsForSize(req.query.size, { limit })
