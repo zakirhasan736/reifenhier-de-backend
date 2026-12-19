@@ -31,6 +31,7 @@ import adminAlertsRoutes from './api/adminAlerts/adminAlerts.routes.js';
 import opsRoutes from './api/ops/ops.routes.js';
 
 import { router as fitmentRoutes, adminRouter as fitmentAdminRoutes } from './api/fitment/routes.js';
+import { router as wheelRoutes, adminRouter as wheelAdminRoutes } from './api/wheels/routes.js';
 
 import { reviewRoutes, reviewAdminRoutes } from './api/reviews/reviews.routes.js';
 
@@ -115,6 +116,8 @@ app.use('/api/ops', opsRoutes);
 app.get('/api/live-traffic', liveTraffic);
 app.use('/api/traffic', trafficRoutes);
 app.use('/api/fitment', fitmentRoutes);
+app.use('/api/wheels', wheelRoutes);
+app.use('/api/admin/wheels', wheelAdminRoutes);
 app.use('/api/admin/fitment', fitmentAdminRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/admin/reviews', reviewAdminRoutes);

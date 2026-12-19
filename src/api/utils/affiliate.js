@@ -13,6 +13,7 @@ import {
   isGigaVendor,
 } from './gigaShop.js'
 import Product from '../../models/product.js'
+import Wheel from '../../models/wheel.js'
 import Click from '../../models/click.js'
 import ProductInterest from '../../models/productInterest.js'
 import geoip from 'geoip-lite'
@@ -129,8 +130,22 @@ async function logVendorClick(req, {
   if (!productId) return
 
   const ctx = clientContext(req)
-  const product = await Product.findById(productId).lean()
-  if (!product) return
+  if (!/^[a-f0-9]{24}$/i.test(String(productId))) return
+  // Tyre product, or a wheel (Felge) — wheel clicks are logged the same way,
+  // so they show up in stats, /ops and the click push.
+  let product = await Product.findById(productId).lean()
+  if (!product) {
+    const wheel = await Wheel.findById(productId).lean()
+    if (!wheel) return
+    product = {
+      _id: wheel._id,
+      product_name: wheel.name,
+      brand_name: wheel.brand,
+      offers: wheel.offers,
+      search_price: wheel.minPrice,
+      cheapest_vendor: wheel.offers?.[0] ? { vendor: wheel.offers[0].vendor, vendor_id: wheel.offers[0].vendor_id } : undefined,
+    }
+  }
 
   const resolvedVendor =
     vendor ||
