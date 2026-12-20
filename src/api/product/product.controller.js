@@ -3,6 +3,22 @@ import Product from '../../models/product.js';
 import Click from '../../models/click.js';
 import AwinTransaction from '../../models/awinTransaction.js';
 import { startCsvImportAsync } from "./importAWINCsv.js";
+import { modelKey, sizeComparison } from "./productFacts.js";
+
+// Same-size peers for the comparison box, cached per size (1 h).
+const sizePeerCache = new Map();
+async function sizePeers(width, height, diameter) {
+    const key = `${width}/${height}/${diameter}`;
+    const hit = sizePeerCache.get(key);
+    if (hit && Date.now() - hit.at < 3600 * 1000) return hit.rows;
+    const rows = await Product.find(
+        { width, height, diameter, cheapest_offer: { $gt: 0 } },
+        { cheapest_offer: 1, search_price: 1, wet_grip: 1, fuel_class: 1, noise_class: 1, 'tyre_label_info.noise_level_db': 1, merchant_product_third_category: 1 }
+    ).limit(2000).lean();
+    if (sizePeerCache.size > 3000) sizePeerCache.clear();
+    sizePeerCache.set(key, { at: Date.now(), rows });
+    return rows;
+}
 
 
 
@@ -486,6 +502,16 @@ export const getProductDetails = async (req, res) => {
         const productDiameter = String(product.diameter || diameter || '');
         const currentIndexKey = `${product.lastIndex || lastIndex || ''}${product.speedIndex || speedIndex || ''}`;
         let indexVariants = [];
+        let sizeFacts = null;
+        const myModel = modelKey(product.product_name, product.brand_name);
+
+        if (productWidth && productHeight && productDiameter) {
+            try {
+                sizeFacts = sizeComparison(product, await sizePeers(productWidth, productHeight, productDiameter));
+            } catch {
+                sizeFacts = null;
+            }
+        }
 
         if (product.brand_name && productWidth && productHeight && productDiameter) {
             const variants = await Product.find(
@@ -506,11 +532,14 @@ export const getProductDetails = async (req, res) => {
                 }
             )
                 .sort({ cheapest_offer: 1 })
-                .limit(24)
+                .limit(80)
                 .lean();
 
             const seen = new Map();
             for (const v of variants) {
+                // Only the SAME model in another load/speed index — other models of
+                // the brand in this size are not "index variants".
+                if (!myModel || modelKey(v.product_name, product.brand_name) !== myModel) continue;
                 const key = `${v.lastIndex || ''}${v.speedIndex || ''}`;
                 if (!key.trim() || key === currentIndexKey) continue;
                 const price = Number(v.cheapest_offer || v.search_price || 0);
@@ -551,6 +580,7 @@ export const getProductDetails = async (req, res) => {
                 product: formattedProduct,
                 relatedProducts: formattedRelated,
                 indexVariants,
+                sizeFacts,
             });
         }
 
@@ -641,6 +671,7 @@ export const getProductDetails = async (req, res) => {
             product: formattedProduct,
             relatedProducts,
             indexVariants,
+            sizeFacts,
         });
     } catch (err) {
         console.error('Error fetching product details:', err);

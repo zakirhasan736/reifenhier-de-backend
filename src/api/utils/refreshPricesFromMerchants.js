@@ -133,6 +133,45 @@ async function getOnce(url, st) {
     }
 }
 
+/* A shop that refused us 5x in a row (bot protection, e.g. reifendirekt.de
+ * answering 403) is remembered for PRICE_REFRESH_BLOCK_HOURS (default 24 h):
+ * later runs skip it straight away instead of waiting 15+30+45+60 s on it
+ * again. Its prices still come from the AWIN feed import meanwhile. */
+const BLOCK_HOURS = Math.max(0, Number(process.env.PRICE_REFRESH_BLOCK_HOURS ?? 24));
+const stateColl = () => mongoose.connection.db.collection("price_refresh_state");
+
+export async function loadBlockedHosts() {
+    if (!BLOCK_HOURS) return [];
+    try {
+        const doc = await stateColl().findOne({ _id: "blocked_hosts" });
+        const since = Date.now() - BLOCK_HOURS * 3600 * 1000;
+        const skip = Object.entries(doc?.hosts || {}).filter(([, at]) => new Date(at).getTime() > since).map(([h]) => h);
+        for (const h of skip) {
+            const st = hostState(`https://${h}/`);
+            st.off = true;
+            st.remembered = true;
+        }
+        return skip;
+    } catch {
+        return [];
+    }
+}
+
+export async function saveBlockedHosts() {
+    if (!BLOCK_HOURS) return;
+    try {
+        const doc = (await stateColl().findOne({ _id: "blocked_hosts" })) || { hosts: {} };
+        const hostsOut = { ...(doc.hosts || {}) };
+        for (const st of hosts.values()) {
+            if (st.off && !st.remembered) hostsOut[st.host] = new Date().toISOString();
+            else if (!st.off && st.ok > 0) delete hostsOut[st.host]; // answered fine again
+        }
+        await stateColl().updateOne({ _id: "blocked_hosts" }, { $set: { hosts: hostsOut, updatedAt: new Date() } }, { upsert: true });
+    } catch {
+        /* best effort */
+    }
+}
+
 export function fetchHtml(url) {
     const st = hostState(url);
     if (st.off) return Promise.resolve(undefined);
@@ -282,6 +321,10 @@ async function main() {
 
         const total = await countCandidates();
         console.log(`\n🔎 Products with merchant links: ${total}`);
+        const remembered = await loadBlockedHosts();
+        if (remembered.length) {
+            console.log(`⏭  Skipping shops that blocked us in the last ${BLOCK_HOURS} h (prices come from the AWIN feed): ${remembered.join(", ")}`);
+        }
 
         if (!total) {
             console.log("✅ Nothing to refresh.");
@@ -330,6 +373,7 @@ async function main() {
             `rewritten by import meanwhile: ${raced}, total: ${total}${DRY_RUN ? " (dry-run)" : ""}${APPLY ? "" : " (verify only)"}`
         );
         for (const line of shopFetchSummary()) console.log(`   ${line}`);
+        await saveBlockedHosts();
 
         await mongoose.disconnect();
     } catch (err) {
