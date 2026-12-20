@@ -185,7 +185,15 @@ router.get(
 router.get(
   '/slugs',
   handle(async (_req, res) => {
-    const rows = await Wheel.find({ minPrice: { $gt: 0 } }).select('slug updatedAt -_id').lean();
+    // Sitemap = wheels that compare 2+ shops only. Single-shop wheel pages stay
+    // live and linked but aren't pushed: the tyre catalogue showed that
+    // pushing every thin variant ends in "Crawled – currently not indexed".
+    const minOffers = Math.max(1, Number(process.env.WHEEL_SITEMAP_MIN_OFFERS) || 2);
+    const rows = await Wheel.find({ minPrice: { $gt: 0 }, offerCount: { $gte: minOffers } })
+      .sort({ offerCount: -1 })
+      .limit(5000)
+      .select('slug updatedAt -_id')
+      .lean();
     res.set('Cache-Control', 'public, max-age=3600');
     res.json(rows);
   })
