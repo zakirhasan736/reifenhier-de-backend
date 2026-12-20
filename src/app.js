@@ -32,6 +32,7 @@ import opsRoutes from './api/ops/ops.routes.js';
 
 import { router as fitmentRoutes, adminRouter as fitmentAdminRoutes } from './api/fitment/routes.js';
 import { router as wheelRoutes, adminRouter as wheelAdminRoutes } from './api/wheels/routes.js';
+import { router as mcpRouter } from './api/mcp/server.js';
 import { router as carPhotoRoutes, adminRouter as carPhotoAdminRoutes } from './api/wheels/carPhotos.js';
 
 import { reviewRoutes, reviewAdminRoutes } from './api/reviews/reviews.routes.js';
@@ -117,6 +118,8 @@ app.use('/api/ops', opsRoutes);
 app.get('/api/live-traffic', liveTraffic);
 app.use('/api/traffic', trafficRoutes);
 app.use('/api/fitment', fitmentRoutes);
+// MCP connector for Claude / ChatGPT / other AI assistants (read-only public data)
+app.use('/mcp', mcpRouter);
 app.use('/api/wheels', carPhotoRoutes);
 app.use('/api/wheels', wheelRoutes);
 app.use('/api/admin/wheels', wheelAdminRoutes);

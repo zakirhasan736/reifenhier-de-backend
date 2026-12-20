@@ -35,6 +35,7 @@
     "fitment:status": "node scripts/fitment-ai-fill.mjs --status"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@sendgrid/mail": "^8.1.6",
     "@sentry/node": "^11.19.0",
     "adm-zip": "^0.5.16",
@@ -79,7 +80,8 @@
     "sharp": "^0.34.3",
     "slugify": "^1.6.6",
     "ua-parser-js": "^2.0.6",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "nodemon": "^3.1.0"
