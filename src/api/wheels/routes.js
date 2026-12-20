@@ -63,7 +63,7 @@ const SORTS = {
 };
 
 export const CARD_FIELDS =
-  'slug name brand design type color colorGroup finish width diameter et pcdLabel centerBore tyreSize image minPrice maxPrice offerCount inStock offers certificate';
+  'slug name brand design type color colorGroup finish width diameter et pcdLabel centerBore tyreSize image images minPrice maxPrice offerCount inStock offers certificate price_trend';
 
 /** Trim offers to what a card needs (top 3, no raw affiliate URLs). */
 export function toCard(w) {
@@ -81,8 +81,13 @@ export function toCard(w) {
       delivery_cost: o.delivery_cost,
       affiliate_product_cloak_url: o.affiliate_product_cloak_url,
     }));
-  const { offers: _drop, ...rest } = w;
-  return { ...rest, offers };
+  const { offers: _drop, images, price_trend, ...rest } = w;
+  return {
+    ...rest,
+    offers,
+    images: Array.isArray(images) ? images.slice(0, 4) : [],
+    ...(price_trend?.points?.length ? { price_trend: { points: price_trend.points.slice(-31) } } : {}),
+  };
 }
 
 async function facets(filter) {

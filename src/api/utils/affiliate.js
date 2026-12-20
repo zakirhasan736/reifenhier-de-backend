@@ -134,7 +134,9 @@ async function logVendorClick(req, {
   // Tyre product, or a wheel (Felge) — wheel clicks are logged the same way,
   // so they show up in stats, /ops and the click push.
   let product = await Product.findById(productId).lean()
+  let productType = 'tyre'
   if (!product) {
+    productType = 'wheel'
     const wheel = await Wheel.findById(productId).lean()
     if (!wheel) return
     product = {
@@ -174,6 +176,7 @@ async function logVendorClick(req, {
   await Click.create({
     product_id: product._id,
     product_name: product.product_name,
+    product_type: productType,
     brand_name: brandName || product.brand_name || '',
     brand_id: product.brand_id || '',
     vendor: resolvedVendor,

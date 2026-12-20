@@ -106,7 +106,7 @@ export function buildWheelDocs(rows, { dedicatedFeed = true } = {}) {
     const offers = dropOutOfStockWhenAlternatives(dedupeOffers(list.map(buildOffer))).filter((o) => o.price > 0);
     if (!offers.length) continue;
     offers.sort((a, b) => a.price - b.price);
-    const images = collectFeedImages(list, master);
+    const images = orderWheelImages(collectFeedImages(list, master));
     // fill specs another shop wrote down when the first one didn't
     const merged = { ...s };
     for (const r of list.slice(1)) {
@@ -135,7 +135,7 @@ export function buildWheelDocs(rows, { dedicatedFeed = true } = {}) {
       tyreSize: merged.tyreSize || undefined,
       loadKg: Number.isFinite(merged.loadKg) ? merged.loadKg : undefined,
       certificate: merged.certificate || undefined,
-      image: pickAwinImageUrl(master, images) || images[0] || '',
+      image: images[0] || pickAwinImageUrl(master, []) || '',
       images: images.slice(0, 8),
       description: pickDescription(list, ''),
       offers,
@@ -163,6 +163,47 @@ function readCsv(filePath) {
 
 export const wheelImportStatus = { running: false, lastRun: null, lastResult: null, lastError: null };
 
+/**
+ * AWIN's image proxy (images2.productserve.com/?url=ssl:www.reifen.com/…)
+ * often can't fetch the shop's photo and answers a 70×70 "No image
+ * available" picture, while the shop's own URL works. Unwrap the proxy and
+ * try the shop's direct image first; keep the proxied one as a later fallback.
+ */
+export function unwrapProductserve(url) {
+  try {
+    const u = new URL(url);
+    if (!/productserve\.com$/i.test(u.hostname)) return null;
+    const inner = u.searchParams.get('url');
+    if (!inner) return null;
+    const direct = inner.replace(/^ssl:/i, 'https://').replace(/^(?!https?:\/\/)/i, 'https://');
+    return /^https?:\/\/[^/]+\.[a-z]{2,}\//i.test(direct) ? direct.replace(/^http:/i, 'https:') : null;
+  } catch {
+    return null;
+  }
+}
+
+export function orderWheelImages(images = []) {
+  const direct = [];
+  const proxied = [];
+  for (const raw of images) {
+    const u = String(raw || '').trim();
+    if (!/^https?:\/\//i.test(u)) continue;
+    const d = unwrapProductserve(u);
+    if (d) {
+      direct.push(d);
+      proxied.push(u);
+    } else direct.push(u.replace(/^http:/i, 'https:'));
+  }
+  return [...new Set([...direct, ...proxied])];
+}
+
+/** Last 90 days of the lowest price, one point per day: [[YYYY-MM-DD, price]]. */
+export function nextTrend(prev, price, today = new Date().toISOString().slice(0, 10)) {
+  const pts = Array.isArray(prev?.points) ? prev.points.filter((p) => Array.isArray(p) && p[0] !== today) : [];
+  if (Number(price) > 0) pts.push([today, Math.round(Number(price) * 100) / 100]);
+  return { points: pts.slice(-90), updated_at: new Date() };
+}
+
 /** Import one CSV file. Removes wheels from the same shops that vanished from the feed. */
 export async function importWheelsFromFile(filePath, { dedicatedFeed = true, log = console.log } = {}) {
   return importWheelsFromRows(await readCsv(filePath), { dedicatedFeed, log });
@@ -174,8 +215,16 @@ export async function importWheelsFromRows(rows, { dedicatedFeed = false, log = 
   const run = `run-${Date.now()}`;
   let upserted = 0;
   for (let i = 0; i < docs.length; i += 500) {
-    const ops = docs.slice(i, i + 500).map((d) => ({
-      updateOne: { filter: { key: d.key }, update: { $set: { ...d, lastSeenRun: run } }, upsert: true },
+    const chunk = docs.slice(i, i + 500);
+    const prev = new Map(
+      (await Wheel.find({ key: { $in: chunk.map((d) => d.key) } }).select('key price_trend').lean()).map((w) => [w.key, w.price_trend])
+    );
+    const ops = chunk.map((d) => ({
+      updateOne: {
+        filter: { key: d.key },
+        update: { $set: { ...d, price_trend: nextTrend(prev.get(d.key), d.minPrice), lastSeenRun: run } },
+        upsert: true,
+      },
     }));
     const r = await Wheel.bulkWrite(ops, { ordered: false });
     upserted += (r.upsertedCount || 0) + (r.modifiedCount || 0);
