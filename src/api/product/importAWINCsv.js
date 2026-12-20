@@ -334,6 +334,37 @@ export async function getImportProgress(req, res) {
     }
 }
 
+/**
+ * Pass 1 (streaming, keeps only a Set of keys): which products have a
+ * reifen.com car-tyre row. Only those groups ever become products
+ * (isCarTyreGroup), so pass 2 keeps just their rows in memory instead of the
+ * whole feed. The mixed tyre + wheel feed is far bigger than the old tyre
+ * feed and the full in-memory copy pushed awin-cron over its PM2 memory
+ * limit ("Stale import lock released (process gone)").
+ */
+export function collectCarTyreKeys(filePath, separator) {
+    return new Promise((resolve, reject) => {
+        const keys = new Set();
+        fs.createReadStream(filePath)
+            .pipe(csv({ separator }))
+            .on("data", (row) => {
+                if (isReifenComRow(row) && isValidSecondCategory(row) && isValidThirdCategory(row)) {
+                    const k = getProductKey(row);
+                    if (k) keys.add(k);
+                }
+            })
+            .on("end", () => resolve(keys))
+            .on("error", reject);
+    });
+}
+
+/** Drop empty columns — AWIN rows carry ~100 columns, most of them empty. */
+export function compactRow(row) {
+    const out = {};
+    for (const k in row) if (row[k] !== "" && row[k] != null) out[k] = row[k];
+    return out;
+}
+
 /* ---------------- Core Import ---------------- */
 const cloudinaryUploadQueue = new Set();
 
@@ -363,6 +394,8 @@ export async function importAWINCsv(filePath) {
         // Wheels (Felgen / Kompletträder) from the same mixed feed — collected
         // here, imported into the Wheel collection after the tyres are done.
         const wheelRows = [];
+        // every product key in the feed — products missing here get deleted (unchanged rule)
+        const feedKeys = new Set();
         const collectWheels = wheelsFromMainImportEnabled();
         const vendorsFound = new Set();
         let rowCount = 0;
@@ -392,8 +425,10 @@ export async function importAWINCsv(filePath) {
             },
             { upsert: true }
         ))
-            .then(() => {
+            .then(() => collectCarTyreKeys(filePath, detectCsvSeparator(filePath)))
+            .then((carTyreKeys) => {
                 const csvSeparator = detectCsvSeparator(filePath);
+                console.log(`[AWIN] car-tyre products in feed: ${carTyreKeys.size}`);
                 const feedMeta = parseAwinFeedMeta(process.env.AWIN_CSV_URL || "");
                 console.log(
                     `[AWIN] Import CSV separator="${csvSeparator}" campaign cid=${feedMeta.cid || "n/a"}`
@@ -418,7 +453,7 @@ export async function importAWINCsv(filePath) {
 
                 if (row["merchant_name"]) vendorsFound.add(row["merchant_name"].trim());
                 if (collectWheels && isWheelRow(row, { dedicatedFeed: false })) {
-                    wheelRows.push({ ...row }); // copy: tyre parsing below mutates prices
+                    wheelRows.push(compactRow(row)); // copy: tyre parsing below mutates prices
                     return; // a wheel is never a tyre product
                 }
                 if (isReifenComRow(row)) {
@@ -437,6 +472,12 @@ export async function importAWINCsv(filePath) {
                 if (!groupKey) {
                     importStatus.skipReasons.missingEAN++;
                     importStatus.skipped++;
+                    return;
+                }
+                feedKeys.add(groupKey);
+                // not a car tyre product (no reifen.com car-tyre row) → never imported, don't hold it
+                if (!carTyreKeys.has(groupKey)) {
+                    importStatus.skipReasons.notCarTyre = (importStatus.skipReasons.notCarTyre || 0) + 1;
                     return;
                 }
 
@@ -822,7 +863,7 @@ export async function importAWINCsv(filePath) {
 
                 // Delete products that are no longer in the feed — but never on a
                 // truncated/failed download, which would wipe the catalogue.
-                const csvEanSet = new Set(Object.keys(grouped));
+                const csvEanSet = feedKeys;
                 const allDbEans = (await LiveProduct.find({}, { ean: 1 }).lean()).map((p) => normalizeEAN(p.ean)).filter(Boolean);
                 const toDeleteEans = allDbEans.filter((dbEan) => !csvEanSet.has(dbEan));
                 const maxDeleteRatio = Number(process.env.AWIN_MAX_DELETE_RATIO || 0.3);
