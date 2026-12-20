@@ -56,6 +56,8 @@ const WheelSchema = new mongoose.Schema(
     offerCount: Number,
     inStock: Boolean,
     lastSeenRun: { type: String, index: true },
+    // lowest price per day, last 90 days: { points: [[YYYY-MM-DD, price]], updated_at }
+    price_trend: { type: mongoose.Schema.Types.Mixed },
   },
   { timestamps: true }
 );

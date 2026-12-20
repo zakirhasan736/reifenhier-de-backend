@@ -10,6 +10,7 @@ const clickSchema = new mongoose.Schema(
         },
 
         product_name: String,
+        product_type: { type: String, default: 'tyre', index: true }, // tyre | wheel
 
         vendor: String,
         vendor_id: String,

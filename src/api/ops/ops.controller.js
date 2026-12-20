@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import Click from '../../models/click.js';
 import PageView from '../../models/pageView.js';
 import Product from '../../models/product.js';
+import Wheel from '../../models/wheel.js';
 import AwinTransaction from '../../models/awinTransaction.js';
 import ImportMeta from '../../models/ImportMeta.js';
 import AdminPushSubscription from '../../models/adminPushSubscription.js';
@@ -112,9 +113,57 @@ async function salesBetween(from, to) {
     return { sales: row?.sales || 0, amount: row?.amount || 0, profit: row?.profit || 0 };
 }
 
+/**
+ * Wheels (Felgen) on their own: clicks on wheel offers and AWIN sales whose
+ * clickRef points to a wheel. Matched by id, so clicks from before the
+ * product_type field existed are counted too.
+ */
+async function wheelStats(r) {
+    const ids = await Wheel.distinct('_id');
+    const idStrings = ids.map(String);
+    const clicksIn = (from, to) => {
+        const q = { product_id: { $in: ids }, clicked_at: { $gte: from } };
+        if (to) q.clicked_at.$lt = to;
+        return Click.countDocuments(q);
+    };
+    const salesIn = async (from, to) => {
+        const match = { ...countedSale, productId: { $in: idStrings }, transactionDate: { $gte: from } };
+        if (to) match.transactionDate.$lt = to;
+        const [row] = await AwinTransaction.aggregate([
+            { $match: match },
+            { $group: { _id: null, sales: { $sum: 1 }, amount: { $sum: { $ifNull: ['$saleAmount', 0] } }, profit: { $sum: { $ifNull: ['$commission', 0] } } } },
+        ]);
+        return { sales: row?.sales || 0, amount: row?.amount || 0, profit: row?.profit || 0 };
+    };
+    const [catalog, clicks, sales, recent] = await Promise.all([
+        Wheel.countDocuments({ minPrice: { $gt: 0 } }),
+        Promise.all([clicksIn(r.startToday), clicksIn(r.startYesterday, r.startToday), clicksIn(r.last7), clicksIn(r.last28), clicksIn(new Date(0))]),
+        Promise.all([salesIn(r.startToday), salesIn(r.last7), salesIn(r.last28), salesIn(new Date(0))]),
+        AwinTransaction.find({ productId: { $in: idStrings } }).sort({ transactionDate: -1 }).limit(10).select('-raw').lean(),
+    ]);
+    const names = new Map(
+        (await Wheel.find({ _id: { $in: recent.map((t) => t.productId).filter(Boolean) } }).select('name slug').lean()).map((w) => [String(w._id), w])
+    );
+    return {
+        catalog,
+        clicks: { today: clicks[0], yesterday: clicks[1], last7: clicks[2], last28: clicks[3], total: clicks[4] },
+        sales: { today: sales[0], last7: sales[1], last28: sales[2], total: sales[3] },
+        recent: recent.map((t) => ({
+            transactionId: t.transactionId,
+            wheel: names.get(String(t.productId))?.name || '',
+            slug: names.get(String(t.productId))?.slug || '',
+            merchantName: t.merchantName || '',
+            saleAmount: t.saleAmount || 0,
+            commission: t.commission || 0,
+            status: t.status || '',
+            transactionDate: t.transactionDate || null,
+        })),
+    };
+}
+
 export async function overview(_req, res) {
     const r = ranges();
-    const [products, clicks, views, sales, vendors, weekdayClicks, todayRows] = await Promise.all([
+    const [products, clicks, views, sales, vendors, weekdayClicks, todayRows, wheels] = await Promise.all([
         Product.countDocuments(),
         Promise.all([
             countBetween(Click, 'clicked_at', r.startToday),
@@ -156,6 +205,7 @@ export async function overview(_req, res) {
             .limit(6)
             .select('-raw')
             .lean(),
+        wheelStats(r).catch(() => null),
     ]);
 
     const [all, todaySales, yesterdaySales, weekSales, month28Sales, lastMonthSales] = sales;
@@ -204,6 +254,7 @@ export async function overview(_req, res) {
             lastMonth: lastMonthSales,
         },
         lastMonth: r.monthLabel,
+        wheels,
         vendors: vendors.map((v) => ({
             vendor: v._id || 'Unknown',
             sales: v.sales,

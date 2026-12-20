@@ -29,6 +29,7 @@ test('wheels are read from the same mixed CSV the tyre import uses', async () =>
   const written = []
   Wheel.bulkWrite = async (ops) => { written.push(...ops.map((o) => o.updateOne.update.$set)); return { upsertedCount: ops.length } }
   Wheel.deleteMany = async () => ({ deletedCount: 0 })
+  Wheel.find = () => ({ select: () => ({ lean: async () => [] }) })
   const res = await importWheelsFromFile(file, { dedicatedFeed: false, log: () => {} })
   assert.equal(res.wheels, 2, 'Borbet (2 shops) + Kompletträder')
   assert.equal(written.length, 2)
