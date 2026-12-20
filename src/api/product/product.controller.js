@@ -320,7 +320,7 @@ export const productSitemapSlugs = async (req, res) => {
                 .sort({ _id: 1 })
                 .skip(skip)
                 .limit(limit)
-                .select('slug updatedAt')
+                .select('slug updatedAt product_image awin_image_url')
                 .lean(),
         ]);
 
@@ -332,6 +332,8 @@ export const productSitemapSlugs = async (req, res) => {
             products: products.map((p) => ({
                 slug: p.slug,
                 updatedAt: p.updatedAt || null,
+                // for the image sitemap (Google Images)
+                image: (Array.isArray(p.product_image) ? p.product_image[0] : p.product_image) || p.awin_image_url || null,
             })),
         });
     } catch (err) {

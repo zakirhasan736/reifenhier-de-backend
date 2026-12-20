@@ -90,6 +90,9 @@ function runAfterImportJobs() {
     }
     afterImportRunning = true;
     (async () => {
+        // Bing/Yandex/Seznam learn about changed product pages right away (seconds).
+        const cn = await runStep("src/api/utils/indexNowSubmit.js");
+        console.log(`✅ [IndexNow] submitted (exit ${cn}).`);
         console.log("🕷 [STEP 2] Missing Reifen data scraper (background)...");
         const c1 = await runStep("src/api/utils/scrapeMissingReifenData.js");
         console.log(`✅ [STEP 2] Scraper finished (exit ${c1}).`);
