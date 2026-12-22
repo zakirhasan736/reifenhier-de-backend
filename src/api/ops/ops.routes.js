@@ -21,6 +21,7 @@ import {
 } from './ops.controller.js';
 import { autoApiOverview } from './autoApi.js';
 import { conversionReport } from './conversion.js';
+import { awinClickCompare } from './awinCompare.js';
 
 const router = express.Router();
 
@@ -34,6 +35,7 @@ router.get('/homepage', homepageSession);
 router.put('/homepage', updateHomepageSession);
 router.get('/tracking', trackingHealth);
 router.get('/conversion', conversionReport);
+router.get('/awin-compare', awinClickCompare);
 router.post('/tracking/refresh-sales', refreshSales);
 router.get('/jobs', jobs);
 router.post('/jobs/import', rerunImport);

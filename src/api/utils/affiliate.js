@@ -24,6 +24,8 @@ const router = express.Router()
 // Exits per visitor before a click counts as a bot burst (env-tunable).
 const BURST_10MIN = Math.max(3, Number(process.env.CLICK_BURST_10MIN || 8))
 const BURST_DAY = Math.max(10, Number(process.env.CLICK_BURST_DAY || 25))
+// Clicks without the site's js=1 marker count as bots (CLICK_REQUIRE_JS=0 turns it off)
+const REQUIRE_JS = process.env.CLICK_REQUIRE_JS !== '0'
 
 /**
  * The exact URL a shopper is sent to for a decoded offer link (AWIN deep link
@@ -157,6 +159,7 @@ async function logVendorClick(req, {
   isAwinLink = false,
   trafficSource = '',
   trafficChannel = '',
+  jsConfirmed = false,
 }) {
   if (!productId) return
 
@@ -209,9 +212,13 @@ async function logVendorClick(req, {
   // redirected, but marked so stats and conversion use real shoppers only.
   let suspect
   let suspectReason
+  if (REQUIRE_JS && !jsConfirmed) {
+    suspect = true
+    suspectReason = 'no_js'
+  }
   try {
     const burstWho = uuid && uuid !== 'guest' ? { uuid } : ctx.ip !== 'unknown' ? { ip: ctx.ip } : null
-    if (burstWho) {
+    if (!suspect && burstWho) {
       const [last10min, lastDay] = await Promise.all([
         Click.countDocuments({ ...burstWho, clicked_at: { $gte: new Date(Date.now() - 10 * 60000) } }),
         Click.countDocuments({ ...burstWho, clicked_at: { $gte: new Date(Date.now() - 24 * 3600000) } }),
@@ -452,6 +459,9 @@ async function handleVendorExit(req, res, token) {
     campaignId,
     // set by the site from the visitor's session (see TrafficSource on the frontend)
     trafficSource: String(req.query.src || '').slice(0, 60),
+    // js=1 is added by the site's script at the moment a person clicks; a bot
+    // that only reads the HTML and requests the link does not have it.
+    jsConfirmed: req.query.js === '1',
     trafficChannel: String(req.query.ch || '').slice(0, 20),
     awinAffiliateId: extractAwinAffiliateId(exitUrl) || '',
     awinMerchantId: extractAwinMerchantId(exitUrl) || vendorId || '',
