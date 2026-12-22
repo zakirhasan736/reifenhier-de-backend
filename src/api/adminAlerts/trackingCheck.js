@@ -62,7 +62,7 @@ export async function getTrackingCheck(days = 30) {
       { $sort: { offers: -1 } },
     ]),
     Click.aggregate([
-      { $match: { clicked_at: { $gte: since }, behavior: { $in: [null, 'vendor_exit'] } } },
+      { $match: { clicked_at: { $gte: since }, suspect: { $ne: true }, behavior: { $in: [null, 'vendor_exit'] } } },
       { $group: { _id: '$awin_merchant_id', clicks: { $sum: 1 }, last: { $max: '$clicked_at' } } },
     ]),
     AwinTransaction.aggregate([

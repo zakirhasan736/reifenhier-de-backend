@@ -38,6 +38,12 @@ const clickSchema = new mongoose.Schema(
         city: String,
         ip: String,
 
+        // Burst of exits by one visitor (bot / scripted). Still redirected to
+        // AWIN (never block a shopper), but left out of click stats so the
+        // conversion rate shows real shoppers.
+        suspect: { type: Boolean, default: undefined },
+        suspect_reason: String,
+
         // 📱 Device tracking
         user_agent: String,           // raw user-agent string
         device_type: String,          // "mobile" | "desktop" | "tablet"

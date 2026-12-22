@@ -14,6 +14,8 @@ test('sourceFromClickRef reads the page/tool from rx clickrefs', () => {
 test('conversionReport merges clicks and sales per shop, source and country', async () => {
     const origAgg = Click.aggregate;
     const origFind = AwinTransaction.find;
+    const origCount = Click.countDocuments;
+    Click.countDocuments = async () => 3; // bot-burst clicks left out of the stats
     // Route each aggregate by the shape of its $group _id
     Click.aggregate = async pipeline => {
         const id = JSON.stringify(pipeline.find(s => s.$group)?.$group?._id ?? null);
@@ -42,6 +44,7 @@ test('conversionReport merges clicks and sales per shop, source and country', as
     } finally {
         Click.aggregate = origAgg;
         AwinTransaction.find = origFind;
+        Click.countDocuments = origCount;
     }
     assert.equal(body.clicks, 120);
     assert.equal(body.uniqueVisitors, 40);
@@ -50,6 +53,7 @@ test('conversionReport merges clicks and sales per shop, source and country', as
     assert.equal(body.sales, 3);
     assert.equal(body.rateVsClicks, 2.5);
     assert.equal(body.rateVsVisitors, 7.5);
+    assert.equal(body.suspectClicks, 3);
     const rtp = body.vendors.find(v => v.merchantId === '111');
     assert.equal(rtp.sales, 2);
     assert.equal(rtp.rate, 3.3);
