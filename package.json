@@ -32,6 +32,7 @@
     "indexnow": "node src/api/utils/indexNowSubmit.js",
     "wheels:fix-images": "node src/api/wheels/fixImages.js",
     "indexnow:all": "node src/api/utils/indexNowSubmit.js --all",
+    "clicks:flag-bursts": "node scripts/flag-click-bursts.mjs",
     "fitment:fill": "node scripts/fitment-ai-fill.mjs",
     "fitment:status": "node scripts/fitment-ai-fill.mjs --status"
   },

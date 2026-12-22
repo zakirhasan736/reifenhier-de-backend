@@ -25,10 +25,10 @@ const rate = (sales, clicks) => (clicks ? Math.round((sales / clicks) * 1000) / 
 export async function conversionReport(req, res) {
     const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 90);
     const since = new Date(Date.now() - days * 86400000);
-    const clickMatch = { clicked_at: { $gte: since } };
+    const clickMatch = { clicked_at: { $gte: since }, suspect: { $ne: true } };
     const txMatch = { transactionDate: { $gte: since } };
 
-    const [totals, byCountry, byDevice, bySource, byVendor, txs] = await Promise.all([
+    const [totals, byCountry, byDevice, bySource, byVendor, txs, suspectClicks] = await Promise.all([
         Click.aggregate([
             { $match: clickMatch },
             {
@@ -80,6 +80,7 @@ export async function conversionReport(req, res) {
             { $limit: 40 },
         ]),
         AwinTransaction.find(txMatch).select('merchantId merchantName status saleAmount commission clickRef').lean(),
+        Click.countDocuments({ clicked_at: { $gte: since }, suspect: true }),
     ]);
 
     const t = totals[0] || { clicks: 0, visitors: 0, visitorProducts: 0 };
@@ -134,6 +135,8 @@ export async function conversionReport(req, res) {
         days,
         since,
         clicks: t.clicks,
+        // bot bursts: redirected to AWIN but not counted above
+        suspectClicks,
         uniqueVisitors: t.visitors,
         uniqueVisitorProducts: t.visitorProducts,
         clicksPerVisitor: t.visitors ? Math.round((t.clicks / t.visitors) * 10) / 10 : 0,

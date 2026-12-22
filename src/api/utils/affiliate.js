@@ -21,6 +21,10 @@ import { notifyVendorClick } from '../adminAlerts/adminAlerts.service.js'
 
 const router = express.Router()
 
+// Exits per visitor before a click counts as a bot burst (env-tunable).
+const BURST_10MIN = Math.max(3, Number(process.env.CLICK_BURST_10MIN || 8))
+const BURST_DAY = Math.max(10, Number(process.env.CLICK_BURST_DAY || 25))
+
 /**
  * The exact URL a shopper is sent to for a decoded offer link (AWIN deep link
  * with publisher id, merchant id and clickrefs). Shared with the audit script.
@@ -61,13 +65,40 @@ function anonymizeIp(ip) {
   return ip
 }
 
+const PRIVATE_IP_RE = /^(10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|::1$|fc|fd|fe80:|::ffff:(10|127|192\.168)\.)/i
+
+function publicIp(value) {
+  const ip = String(value || '').trim().replace(/^\[|\]$/g, '')
+  if (!ip || ip === 'unknown' || PRIVATE_IP_RE.test(ip)) return ''
+  return ip
+}
+
+/**
+ * The shopper's IP. Shop exits arrive via the site's /to route: the Next.js
+ * server calls this API, so x-real-ip / the socket hold OUR server's address
+ * (every click looked like the same US visitor). /to passes the visitor's IP
+ * in x-client-ip; behind nginx the leftmost public x-forwarded-for entry is
+ * the visitor too. Used for geo, bot bursts and de-duplication only — AWIN
+ * attribution happens in the shopper's browser, not here.
+ */
+export function resolveClientIp(req) {
+  const h = req.headers || {}
+  const candidates = [
+    h['cf-connecting-ip'],
+    h['x-client-ip'],
+    ...String(h['x-forwarded-for'] || '').split(','),
+    h['x-real-ip'],
+    req.socket?.remoteAddress,
+  ]
+  for (const c of candidates) {
+    const ip = publicIp(c)
+    if (ip) return ip
+  }
+  return 'unknown'
+}
+
 function clientContext(req) {
-  const rawIp =
-    req.headers['cf-connecting-ip'] ||
-    req.headers['x-real-ip'] ||
-    req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
-    req.socket?.remoteAddress ||
-    'unknown'
+  const rawIp = resolveClientIp(req)
 
   const ip = anonymizeIp(rawIp)
 
@@ -173,7 +204,33 @@ async function logVendorClick(req, {
 
   if (recent) return
 
+  // Burst: one visitor leaving for shops many times in a few minutes is a
+  // script/bot (real shoppers compare 1-4 offers). Still logged and still
+  // redirected, but marked so stats and conversion use real shoppers only.
+  let suspect
+  let suspectReason
+  try {
+    const burstWho = uuid && uuid !== 'guest' ? { uuid } : ctx.ip !== 'unknown' ? { ip: ctx.ip } : null
+    if (burstWho) {
+      const [last10min, lastDay] = await Promise.all([
+        Click.countDocuments({ ...burstWho, clicked_at: { $gte: new Date(Date.now() - 10 * 60000) } }),
+        Click.countDocuments({ ...burstWho, clicked_at: { $gte: new Date(Date.now() - 24 * 3600000) } }),
+      ])
+      if (last10min >= BURST_10MIN) {
+        suspect = true
+        suspectReason = `burst_${last10min + 1}_in_10min`
+      } else if (lastDay >= BURST_DAY) {
+        suspect = true
+        suspectReason = `burst_${lastDay + 1}_in_24h`
+      }
+    }
+  } catch {
+    // stats only — never block the click
+  }
+
   await Click.create({
+    suspect,
+    suspect_reason: suspectReason,
     product_id: product._id,
     product_name: product.product_name,
     product_type: productType,
@@ -202,8 +259,8 @@ async function logVendorClick(req, {
     clicked_at: new Date(),
   })
 
-  // Owner push: someone just left for a shop (fire-and-forget)
-  {
+  // Owner push: someone just left for a shop (fire-and-forget; not for bot bursts)
+  if (!suspect) {
     const offers = Array.isArray(product.offers) ? product.offers : []
     const offer = offers.find(
       o =>

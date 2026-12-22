@@ -93,6 +93,7 @@ const countedSale = { status: { $nin: ['declined', 'deleted'] } };
 async function countBetween(Model, field, from, to) {
     const q = { [field]: { $gte: from } };
     if (to) q[field].$lt = to;
+    if (Model === Click) q.suspect = { $ne: true }; // bot bursts are not shopper clicks
     return Model.countDocuments(q);
 }
 
@@ -122,7 +123,7 @@ async function wheelStats(r) {
     const ids = await Wheel.distinct('_id');
     const idStrings = ids.map(String);
     const clicksIn = (from, to) => {
-        const q = { product_id: { $in: ids }, clicked_at: { $gte: from } };
+        const q = { product_id: { $in: ids }, clicked_at: { $gte: from }, suspect: { $ne: true } };
         if (to) q.clicked_at.$lt = to;
         return Click.countDocuments(q);
     };
@@ -553,7 +554,7 @@ function axisKeys(from, to, hourly) {
 async function countSeries(Model, field, from, to, hourly) {
     const format = hourly ? '%Y-%m-%dT%H' : '%Y-%m-%d';
     const rows = await Model.aggregate([
-        { $match: { [field]: { $gte: from, $lt: to } } },
+        { $match: { [field]: { $gte: from, $lt: to }, ...(Model === Click ? { suspect: { $ne: true } } : {}) } },
         {
             $group: {
                 _id: { $dateToString: { format, date: `$${field}`, timezone: TZ } },
@@ -583,7 +584,7 @@ async function salesSeries(from, to, hourly) {
 async function windowTotals(from, to) {
     const [views, clicks, sales] = await Promise.all([
         PageView.countDocuments({ viewed_at: { $gte: from, $lt: to } }),
-        Click.countDocuments({ clicked_at: { $gte: from, $lt: to } }),
+        Click.countDocuments({ clicked_at: { $gte: from, $lt: to }, suspect: { $ne: true } }),
         salesBetween(from, to),
     ]);
     return { views, clicks, sales: sales.sales, amount: sales.amount, profit: sales.profit };
@@ -627,7 +628,7 @@ export async function series(req, res) {
             { $sort: { count: -1 } },
         ]),
         Click.aggregate([
-            { $match: { clicked_at: { $gte: from, $lt: to }, product_name: { $nin: [null, ''] } } },
+            { $match: { clicked_at: { $gte: from, $lt: to }, suspect: { $ne: true }, product_name: { $nin: [null, ''] } } },
             { $group: { _id: '$product_name', clicks: { $sum: 1 } } },
             { $sort: { clicks: -1 } },
             { $limit: 6 },
@@ -756,8 +757,8 @@ export async function trackingHealth(_req, res) {
     const from = berlinStart(today.y, today.m, today.d);
     const expectedA = publisherId();
     const [localClicks, awinClicks, pending, approved, declined, tiny, lastTx, devices, samples] = await Promise.all([
-        Click.countDocuments({ clicked_at: { $gte: from } }),
-        Click.countDocuments({ clicked_at: { $gte: from }, awin_affiliate_id: { $nin: [null, ''] } }),
+        Click.countDocuments({ clicked_at: { $gte: from }, suspect: { $ne: true } }),
+        Click.countDocuments({ clicked_at: { $gte: from }, suspect: { $ne: true }, awin_affiliate_id: { $nin: [null, ''] } }),
         AwinTransaction.countDocuments({
             $and: [
                 { $or: [{ transactionDate: { $gte: from } }, { createdAt: { $gte: from } }] },
@@ -807,7 +808,7 @@ export async function trackingHealth(_req, res) {
     const lookback = berlinStart(week.y, week.m, week.d);
     const [clicksByVendor, salesByVendor] = await Promise.all([
         Click.aggregate([
-            { $match: { clicked_at: { $gte: lookback } } },
+            { $match: { clicked_at: { $gte: lookback }, suspect: { $ne: true } } },
             { $group: { _id: { id: { $ifNull: ['$vendor_id', '$awin_merchant_id'] }, name: { $ifNull: ['$vendor', 'Unknown'] } }, clicks: { $sum: 1 } } },
         ]),
         AwinTransaction.aggregate([
