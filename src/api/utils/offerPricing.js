@@ -67,6 +67,9 @@ export function parseInStock(val) {
 export function parseDeliveryCost(val) {
   if (val === null || val === undefined || String(val).trim() === "") return undefined;
   const s = String(val).toLowerCase();
+  // "Kostenlose Lieferung (ab 2 Reifen)": depends on the quantity, so there is no
+  // fixed cost (and the 2 is not a price).
+  if (/\bab\s*\d+\s*(reifen|stück|stk)/.test(s)) return undefined;
   if (/kostenlos|gratis|free|frei/.test(s)) return 0;
   const n = parsePrice(val);
   return n === undefined ? (/^\s*0([.,]0+)?\s*$/.test(s) ? 0 : undefined) : n;

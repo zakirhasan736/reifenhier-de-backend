@@ -8,6 +8,7 @@
  */
 import Product from "../../models/product.js";
 import FeaturedSettings from "../../models/FeaturedSettings.js";
+import { pickCardOffers } from "../utils/cardOffers.js";
 import { POPULAR_SIZES, SEASONS } from "../utils/priceDrops.js";
 
 const CACHE_MS = 10 * 60 * 1000;
@@ -48,7 +49,7 @@ async function load(category) {
             search_price: Number(offers[0]?.price) || 0,
             in_stock: "true",
             total_offers: offers.length,
-            offers: offers.slice(0, 3),
+            offers: pickCardOffers(offers, { seed: p._id }),
         };
     }).filter((p) => p.offers.length);
 }

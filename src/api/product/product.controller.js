@@ -4,6 +4,7 @@ import Click from '../../models/click.js';
 import AwinTransaction from '../../models/awinTransaction.js';
 import { startCsvImportAsync } from "./importAWINCsv.js";
 import { modelKey, sizeComparison } from "./productFacts.js";
+import { pickCardOffers } from "../utils/cardOffers.js";
 
 // Same-size peers for the comparison box, cached per size (1 h).
 const sizePeerCache = new Map();
@@ -206,7 +207,7 @@ export const productLists = async (req, res) => {
                     expensive_offer: stats.expensive || toNumericPrice(product.expensive_offer),
                     search_price: stats.cheapest || toNumericPrice(product.search_price),
                     main_price: toNumericPrice(product.main_price),
-                    offers: stats.sorted.slice(0, 3),
+                    offers: pickCardOffers(stats.sorted, { seed: product._id }),
                     savings_percent: stats.savings_percent || product.savings_percent || "0%",
                     total_offers: product.total_offers || stats.sorted.length || 1,
                     cheapest_vendor: stats.cheapestOffer
@@ -575,7 +576,7 @@ export const getProductDetails = async (req, res) => {
                 cheapest_offer: stats.cheapest || toNumericPrice(p.cheapest_offer),
                 expensive_offer: stats.expensive || toNumericPrice(p.expensive_offer),
                 savings_percent: stats.savings_percent || p.savings_percent || "0%",
-                offers: stats.sorted.slice(0, 3),
+                offers: pickCardOffers(stats.sorted, { seed: p._id }),
                 };
             });
             return res.status(200).json({
@@ -662,7 +663,7 @@ export const getProductDetails = async (req, res) => {
             cheapest_offer: stats.cheapest || toNumericPrice(p.cheapest_offer),
             expensive_offer: stats.expensive || toNumericPrice(p.expensive_offer),
             savings_percent: stats.savings_percent || p.savings_percent || "0%",
-            offers: stats.sorted.slice(0, 3),
+            offers: pickCardOffers(stats.sorted, { seed: p._id }),
             };
         });
 
@@ -794,7 +795,7 @@ export const getLatestProducts = async (req, res) => {
             expensive_offer: stats.expensive || toNumericPrice(p.expensive_offer),
             search_price: stats.cheapest || toNumericPrice(p.search_price),
             savings_percent: stats.savings_percent || p.savings_percent || "0%",
-            offers: stats.sorted.slice(0, 3),
+            offers: pickCardOffers(stats.sorted, { seed: p._id }),
             };
         });
 
@@ -1088,7 +1089,7 @@ export const getFeaturedProducts = async (req, res) => {
             expensive_offer: stats.expensive || toNumericPrice(p.expensive_offer),
             search_price: stats.cheapest || toNumericPrice(p.search_price),
             savings_percent: stats.savings_percent || p.savings_percent || "0%",
-            offers: stats.sorted.slice(0, 3),
+            offers: pickCardOffers(stats.sorted, { seed: p._id }),
             };
         });
 
