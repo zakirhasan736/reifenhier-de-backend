@@ -20,6 +20,7 @@
     "blogs:seed-winter-preise": "node scripts/seed-blogs-winter-preise-2026.mjs",
     "awin:sync": "node scripts/awin-sync-now.mjs",
     "awin:check": "node scripts/awin-sync-now.mjs --check-only",
+    "awin:run-all": "node scripts/awin-run-all.mjs",
     "reifen:prices": "node src/api/utils/syncReifenComPrices.js",
     "reifen:check": "node scripts/check-reifen-com-prices.mjs",
     "prices:sync": "node scripts/price-sync-now.mjs",
