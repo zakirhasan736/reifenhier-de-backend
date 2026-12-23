@@ -15,6 +15,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import Product from '../../models/product.js';
 import Wheel from '../../models/wheel.js';
+import { priceDrops } from '../utils/priceDrops.js';
 import { sizeComparison } from '../product/productFacts.js';
 
 const SITE = 'https://www.reifexa.de';
@@ -201,6 +202,24 @@ export function buildServer() {
     async ({ size }) => {
       const r = await sizeOverview({ size });
       return r ? out(r, `${r.size}: ${r.tyres} Reifen im Vergleich.`) : none('Größe nicht erkannt. Format z. B. 205/55 R16.');
+    }
+  );
+
+  server.registerTool(
+    'price_drops',
+    {
+      title: 'Gefallene Reifenpreise',
+      description: 'Tyres in common sizes whose lowest price is now below the price 30 days ago and the lowest of the last 30 days. Returns old and new price, percent, shop and the reifexa.de link. Without a season: the season people buy now.',
+      inputSchema: {
+        season: z.enum(['sommer', 'winter', 'ganzjahres']).optional(),
+        limit: z.number().int().min(1).max(12).optional(),
+      },
+      annotations: RO,
+    },
+    async ({ season, limit }) => {
+      const r = await priceDrops({ category: SEASON[season], limit: limit || 5 });
+      const tyres = r.drops.map((d) => ({ name: d.product_name, brand: d.brand_name, size: d.size, price_30_days_ago_eur: d.before, price_now_eur: d.now, drop_percent: d.percent, shop: d.vendor, url: productUrl(d.slug) }));
+      return tyres.length ? out({ season: r.category, checked_at: r.checked_at, tyres }, `${tyres.length} ${r.category} sind günstiger als vor ${r.days} Tagen.`) : none('Zurzeit keine deutlich gefallenen Preise in den gängigen Größen.');
     }
   );
 
