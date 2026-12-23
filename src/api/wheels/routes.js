@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import Wheel from '../../models/wheel.js';
 import { adminAuth } from '../../middleware/auth.js';
+import { pickCardOffers, pickHighlights } from '../utils/cardOffers.js';
 import { runWheelImport, wheelImportStatus } from './import.js';
 
 export const router = Router();
@@ -65,12 +66,14 @@ const SORTS = {
 export const CARD_FIELDS =
   'slug name brand design type color colorGroup finish width diameter et pcdLabel centerBore tyreSize image images minPrice maxPrice offerCount inStock offers certificate price_trend';
 
-/** Trim offers to what a card needs (top 3, no raw affiliate URLs). */
+/** Shops that deliver first, then cheapest. */
+const inOrder = (offers) =>
+  (offers || []).filter((o) => o.price > 0).sort((a, b) => Number(a.in_stock === false) - Number(b.in_stock === false) || a.price - b.price);
+
+/** Trim offers to what a card needs: 3 cheapest shops + 1 extra shop with labels, no raw affiliate URLs. */
 export function toCard(w) {
-  const offers = (w.offers || [])
-    .slice()
-    .sort((a, b) => a.price - b.price)
-    .slice(0, 3)
+  const all = inOrder(w.offers);
+  const offers = pickCardOffers(all, { seed: w._id })
     .map((o) => ({
       vendor: o.vendor,
       vendor_id: o.vendor_id,
@@ -80,10 +83,13 @@ export function toCard(w) {
       delivery_time: o.delivery_time,
       delivery_cost: o.delivery_cost,
       affiliate_product_cloak_url: o.affiliate_product_cloak_url,
+      spot: o.spot,
+      extra: o.extra,
     }));
   const { offers: _drop, images, price_trend, ...rest } = w;
   return {
     ...rest,
+    offerCount: all.length || rest.offerCount || 0,
     offers,
     images: Array.isArray(images) ? images.slice(0, 4) : [],
     ...(price_trend?.points?.length ? { price_trend: { points: price_trend.points.slice(-31) } } : {}),
@@ -182,6 +188,8 @@ router.get(
     const { lastSeenRun: _r, key: _k, ...wheel } = w;
     wheel.offers = (wheel.offers || []).map(({ original_affiliate_url: _o, ...o }) => o).sort((a, b) => a.price - b.price);
     res.set('Cache-Control', 'public, max-age=300');
+    wheel.offerCount = wheel.offers.length || wheel.offerCount;
+    wheel.highlight_offers = pickHighlights(inOrder(wheel.offers), { seed: w._id });
     res.json({ wheel, variants: variants.map(toCard), similar: similar.map(toCard) });
   })
 );

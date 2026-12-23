@@ -48,7 +48,7 @@ async function load(category) {
             expensive_offer: Number(offers[offers.length - 1]?.price) || 0,
             search_price: Number(offers[0]?.price) || 0,
             in_stock: "true",
-            total_offers: offers.length,
+            total_offers: (p.offers || []).filter((o) => Number(o.price) > 0).length,
             offers: pickCardOffers(offers, { seed: p._id }),
         };
     }).filter((p) => p.offers.length);
