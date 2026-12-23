@@ -1,3 +1,4 @@
+import { getPriceIndex } from "./priceIndex.js";
 import express from "express";
 import multer from "multer";
 import { getSeoLandings, getPriceHistory,
@@ -21,6 +22,7 @@ router.get("/product-lists", productLists);
 router.get("/listing-showcase", listingShowcase);
 router.get("/cheapest-tyres", getCheapestTyres);
 router.get("/price-drops", getPriceDrops);
+router.get("/price-index", getPriceIndex);
 router.get("/sitemap-slugs", productSitemapSlugs);
 router.get("/go-lookup/:awProductId", goLookup);
 router.get("/product-details/:slug", getProductDetails);

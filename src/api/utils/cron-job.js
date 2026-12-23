@@ -103,6 +103,8 @@ function runAfterImportJobs() {
         console.log("💶 [STEP 4] Shop prices for the full catalog (last step)...");
         const c3 = await runStep("src/api/utils/updateAllShopPrices.js");
         console.log(`✅ [STEP 4] Shop prices finished (exit ${c3}).`);
+        const c4 = await runStep("src/api/utils/buildPriceIndex.js");
+        console.log(`✅ [Price index] calculated (exit ${c4}).`);
     })().finally(() => {
         afterImportRunning = false;
     });
