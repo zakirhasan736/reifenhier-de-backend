@@ -9,6 +9,7 @@ import { getSeoLandings, getPriceHistory,
 import { getImportProgress } from "./importAWINCsv.js";
 import { googleMerchantFeed } from "./googleMerchantFeed.controller.js";
 import { getPriceDrops } from "../utils/priceDrops.js";
+import { getCheapestTyres } from "./cheapestTyres.js";
 import { goLookup } from "./goLookup.controller.js";
 const upload = multer({ dest: "uploads/" });
 
@@ -18,6 +19,7 @@ const router = express.Router();
 router.get("/", productLists);
 router.get("/product-lists", productLists);
 router.get("/listing-showcase", listingShowcase);
+router.get("/cheapest-tyres", getCheapestTyres);
 router.get("/price-drops", getPriceDrops);
 router.get("/sitemap-slugs", productSitemapSlugs);
 router.get("/go-lookup/:awProductId", goLookup);
