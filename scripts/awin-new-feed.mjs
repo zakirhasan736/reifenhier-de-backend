@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 /**
- * After changing AWIN_CSV_URL in .env: check the new feed, import it, fill the images.
+ * After changing AWIN_CSV_URL in .env. The new CSV decides what is listed:
+ *   - every shop and product in it is imported,
+ *   - a shop that is not in it is removed from all tyres and wheels,
+ *   - a tyre or wheel that is not in it any more is deleted.
  *
  *   npm run awin:new-feed -- --check-only   # only check, changes nothing
- *   npm run awin:new-feed                   # check, then tyres + prices + wheels, restart cron, images
- *   npm run awin:new-feed -- --force        # import although shops or many tyres are missing in the feed
+ *   npm run awin:new-feed                   # check, import, remove what is not in the feed, restart cron, images
+ *   npm run awin:new-feed -- --force        # go on although more than half of the tyres would be deleted or a feed is empty
  *   npm run awin:new-feed -- --no-shops     # images only from AWIN data, do not read shop pages (faster)
  *
  * The link and the API key are never printed.
@@ -17,6 +20,12 @@ import csv from "csv-parser";
 import dotenv from "dotenv";
 import mongoose from "mongoose";
 import Product from "../src/models/product.js";
+import ImportMeta from "../src/models/ImportMeta.js";
+import Wheel from "../src/models/wheel.js";
+import { purgeMissing, purgeWheel, shopFilter } from "../src/api/utils/feedPurge.js";
+import { isReifenComRow } from "../src/api/utils/reifenCom.js";
+import { isValidSecondCategory, isValidThirdCategory } from "../src/api/utils/validators.js";
+import { otherShopTyresEnabled } from "../src/api/utils/otherShopTyres.js";
 import { downloadAwinFeed } from "../src/api/utils/awinFeedDownload.js";
 import { detectCsvSeparator } from "../src/api/utils/awinCsv.js";
 import { getFeedProductKey } from "../src/api/utils/offerPricing.js";
@@ -50,7 +59,7 @@ console.log("\n2) Download");
 let dl;
 try { dl = await downloadAwinFeed(url, { log: (m) => console.log(`   ${hide(m)}`) }); } catch (e) { stopWith(`Download failed: ${e.message}`); }
 const shops = new Map();
-const keys = new Set();
+const keys = new Set(), carTyres = new Set(); // carTyres: reifen.com says it is a car tyre
 let columns = [], rows = 0;
 await new Promise((resolve, reject) => {
     fs.createReadStream(dl.file).pipe(csv({ separator: detectCsvSeparator(dl.file) }))
@@ -58,7 +67,7 @@ await new Promise((resolve, reject) => {
         .on("data", (r) => {
             rows++;
             const name = String(r.merchant_name || "?").trim();
-            const s = shops.get(name) || shops.set(name, { Shop: name, Rows: 0, Wheels: 0, "With image": 0, "Without EAN": 0, "Without AWIN link": 0 }).get(name);
+            const s = shops.get(name) || shops.set(name, { Shop: name, id: String(r.merchant_id || ""), Rows: 0, Wheels: 0, "With image": 0, "Without EAN": 0, "Without AWIN link": 0 }).get(name);
             s.Rows++;
             if (collectFeedImages([r], r).length) s["With image"]++;
             if (!hasAwinAffiliateLink(r)) return void s["Without AWIN link"]++;
@@ -66,6 +75,7 @@ await new Promise((resolve, reject) => {
             if (!key) return void s["Without EAN"]++;
             if (isWheelRow(r, { dedicatedFeed: false })) return void s.Wheels++;
             keys.add(key);
+            if (isReifenComRow(r) && isValidSecondCategory(r) && isValidThirdCategory(r)) carTyres.add(key);
         })
         .on("end", resolve).on("error", reject);
 });
@@ -73,30 +83,56 @@ fs.rmSync(dl.file, { force: true });
 const col = checkColumns(columns);
 if (!rows) stopWith("The feed is empty");
 if (col.missing.length) stopWith(`The new feed misses columns the site needs: ${col.missing.join(", ")}. In AWIN: Create-a-Feed > tick these columns (or all), copy the new link into .env`);
-console.table([...shops.values()].sort((a, b) => b.Rows - a.Rows));
+console.table([...shops.values()].sort((a, b) => b.Rows - a.Rows).map(({ id: _id, ...row }) => row));
 if (col.missingImages.length) console.log(`⚠ Image columns not in this feed: ${col.missingImages.join(", ")}. Tick them in AWIN to get more photos.`);
 
 // ---- 3. compare with the site
 console.log("\n3) Compared with the site");
 await mongoose.connect(process.env.MONGODB_URI);
-const tyres = (await Product.find({}, { ean: 1, "offers.vendor": 1 }).lean()).map((p) => ({ ean: p.ean, vendors: (p.offers || []).map((o) => String(o.vendor || "").trim()) }));
+const tyres = await Product.find({}, { ean: 1, "offers.vendor": 1, "offers.vendor_id": 1 }).lean();
+const wheels = await Wheel.find({}, { "offers.vendor": 1, "offers.vendor_id": 1, "offers.price": 1 }).lean();
 await mongoose.disconnect();
-const cmp = compareCatalogue(tyres, keys, new Set(shops.keys()));
-const live = new Set(tyres.flatMap((t) => t.vendors.map((v) => v.toLowerCase())));
-const fresh = [...shops.keys()].filter((s) => !live.has(s.toLowerCase()));
-console.log(`   Tyres on the site: ${tyres.length}, not in the new feed: ${cmp.gone} (${cmp.lossPct.toFixed(1)} %)`);
-if (fresh.length) console.log(`   Shops in the feed without tyre offers on the site yet: ${fresh.join(", ")}`);
+const feedShops = [...shops.values()].filter((s) => s.Rows > s["Without AWIN link"]).map((s) => ({ id: s.id, name: s.Shop }));
+const listable = otherShopTyresEnabled() ? keys : carTyres;
+const cmp = compareCatalogue(tyres, listable, feedShops, { emptyFeeds: (dl.feeds || []).filter((f) => !f.rows).map((f) => f.name) });
+const inFeed = shopFilter(feedShops);
+const live = tyres.flatMap((t) => t.offers || []);
+const isLive = shopFilter([...new Map(live.map((o) => [o.vendor, { id: o.vendor_id, name: o.vendor }])).values()]);
+const fresh = feedShops.filter((s) => !isLive({ vendor: s.name, vendor_id: s.id }));
+// wheels can also come from extra wheel feeds (AWIN_WHEEL_FEED_IDS): then this CSV does not decide about them
+const extraWheelFeeds = /\d/.test(process.env.AWIN_WHEEL_FEED_IDS || "");
+const wheelsGone = extraWheelFeeds ? 0 : wheels.filter((w) => purgeWheel(w, inFeed) === "delete").length;
+console.log(`   Tyres on the site: ${tyres.length}, will be deleted: ${cmp.gone} (${cmp.lossPct.toFixed(1)} %)`);
+console.log(`   Wheels on the site: ${wheels.length}, will be deleted because their shop is missing: ${wheelsGone}${extraWheelFeeds ? " (wheels have their own feeds)" : ""}`);
+if (fresh.length) console.log(`   New shops: ${fresh.map((s) => s.name).join(", ")}`);
+if (cmp.lost.length) {
+    console.log("   Shops that are not in the new feed and will be removed from the site:");
+    console.table(cmp.lost.map((l) => ({ Shop: l.shop, "Tyre offers": l.offers })));
+} else console.log("   Every shop on the site is in the new feed.");
+if (cmp.blocked) stopWith(cmp.blocked);
 for (const s of cmp.stop) console.log(`⚠ ${s}`);
 if (args.includes("--check-only")) {
-    console.log(cmp.stop.length ? "\n⚠ Check only, nothing was changed. Look at the warnings above first." : "\n✅ The new feed is fine. Start with: npm run awin:new-feed");
+    console.log(cmp.stop.length ? "\n⚠ Check only, nothing was changed. Look at the ⚠ above first." : "\n✅ Check finished, nothing was changed. Start with: npm run awin:new-feed");
     process.exit(cmp.stop.length ? 1 : 0);
 }
-if (cmp.stop.length && !args.includes("--force")) stopWith("Stopped to protect the site, see ⚠ above. If this is what you want: npm run awin:new-feed -- --force");
+if (cmp.stop.length && !args.includes("--force")) stopWith("Stopped to protect the site, see ⚠ above. If this is right: npm run awin:new-feed -- --force");
 
 // ---- 4. import, cron, images
-const run = (cmd, a) => new Promise((res) => spawn(cmd, a, { cwd: root, stdio: "inherit" }).on("error", () => res(-1)).on("close", res));
+const run = (cmd, a, env = {}) => new Promise((res) => spawn(cmd, a, { cwd: root, stdio: "inherit", env: { ...process.env, ...env } }).on("error", () => res(-1)).on("close", res));
 console.log("\n4) Import: tyres, prices and wheels");
-const code = await run(process.execPath, ["scripts/awin-sync-now.mjs", "--import-anyway"]);
+const startedAt = Date.now();
+const code = await run(process.execPath, ["scripts/awin-sync-now.mjs", "--import-anyway"], { AWIN_MAX_DELETE_RATIO: "1" }); // checked above
+await mongoose.connect(process.env.MONGODB_URI);
+// exit code 1 can also mean "some prices differ": the lock and the time tell if the import itself worked
+const meta = await ImportMeta.findOne({ source: "AWIN" }).lean();
+if (!(meta?.lastSuccess && new Date(meta.lastSuccess).getTime() >= startedAt)) {
+    await mongoose.disconnect();
+    console.error("\n❌ The import did not finish, so nothing was removed. Read the message above, then run this again.");
+    process.exit(1);
+}
+const gone = await purgeMissing({ Product, Wheel, feed: { shops: feedShops, keys: listable }, wheels: !extraWheelFeeds });
+await mongoose.disconnect();
+console.log(`\n   Removed what is not in the feed. Tyres: ${gone.tyres.deleted} more deleted, ${gone.tyres.updated} without the old shops. Wheels: ${gone.wheels ? `${gone.wheels.deleted} deleted, ${gone.wheels.updated} without the old shops` : "not touched"}.`);
 const hasPm2 = spawnSync("pm2", ["-v"], { stdio: "ignore" }).status === 0;
 if (hasPm2) {
     console.log("\n5) Restart, so the automatic import uses the new link too");
