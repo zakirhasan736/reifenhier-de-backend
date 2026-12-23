@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { parseDeliveryCost } from '../src/api/utils/offerPricing.js'
 import { pickCardOffers } from '../src/api/utils/cardOffers.js'
 
 const o = (vendor, price, delivery_cost, extra = {}) => ({ vendor, price, delivery_cost, ...extra })
@@ -31,4 +32,12 @@ test('out of stock never gets a label and only fills an empty place', () => {
   assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['X', undefined]])
   assert.equal(pickCardOffers([o('X', 50, '0', { in_stock: false })])[0].spot, undefined)
   assert.deepEqual(pickCardOffers([]), [])
+})
+
+test('"free from 2 tyres" is a condition, not 2 euro and not free for one tyre', () => {
+  assert.equal(parseDeliveryCost('Kostenlose Lieferung (ab 2 Reifen)'), undefined)
+  assert.equal(parseDeliveryCost('Kostenlos'), 0)
+  assert.equal(parseDeliveryCost('5.95'), 5.95)
+  const offers = [o('A', 80, '5.90'), o('B', 81.5, '0'), o('ReifenDirekt.de', 82, 'Kostenlose Lieferung (ab 2 Reifen)')]
+  assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['B', 'second_price'], ['ReifenDirekt.de', 'option']])
 })
