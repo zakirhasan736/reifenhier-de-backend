@@ -9,6 +9,8 @@ import path from "path";
 import sharp from "sharp";
 import { isLocalProductImagePath } from "./offerUtils.js";
 import { imageRoots } from "./imageRoots.js";
+import { sourceUrls } from "./imageFill.js";
+import crypto from "crypto";
 
 dotenv.config();
 
@@ -81,33 +83,10 @@ function localFileExists(relPath) {
     });
 }
 
-/**
- * Every image URL the AWIN feed gave us for this product, best first. The
- * first one is often dead (merchant removed it), so the job tries them in
- * order until one downloads as a real image.
- */
-function sourceUrls(prod) {
-    const current = String(prod.product_image || "").trim();
-    const raw = [
-        prod.awin_image_url,
-        current.includes("/images/product-image/") ? "" : current,
-        prod.large_image,
-        prod.merchant_image_url,
-        ...(Array.isArray(prod.gallery_images) ? prod.gallery_images : []),
-        prod.alternate_image,
-        prod.aw_thumb_url,
-        prod.merchant_thumb_url,
-    ];
-    const seen = new Set();
-    const out = [];
-    for (const v of raw) {
-        const url = String(v || "").trim();
-        if (!/^https?:\/\//i.test(url) || seen.has(url)) continue;
-        seen.add(url);
-        out.push(url);
-    }
-    return out;
-}
+/** "No image" pictures found by scripts/images-fill.mjs (hash of the saved file). */
+const PLACEHOLDERS = (() => {
+    try { return new Set(JSON.parse(fs.readFileSync(path.join(process.cwd(), "tmp", "placeholder-images.json"), "utf8"))); } catch { return new Set(); }
+})();
 
 // Feeds sometimes return a 1×1 pixel or tiny "no image" icon with status 200.
 const MIN_IMAGE_SIDE = Number(process.env.MIN_IMAGE_SIDE || 60);
@@ -164,6 +143,7 @@ async function downloadAndConvertToWebP(imageUrl, outFileBase) {
                 return null;
             }
             const webpBuf = await sharp(buffer).webp({ quality: WEBP_QUALITY }).toBuffer();
+            if (PLACEHOLDERS.has(crypto.createHash("sha1").update(webpBuf).digest("hex"))) return null; // "No image available"
             let written = 0;
             for (const root of IMAGE_ROOTS) {
                 try {
@@ -234,7 +214,8 @@ async function main() {
             {
                 product_image: 1, awin_image_url: 1, _id: 1, ean: 1, product_name: 1,
                 large_image: 1, merchant_image_url: 1, gallery_images: 1,
-                alternate_image: 1, aw_thumb_url: 1, merchant_thumb_url: 1,
+                alternate_image: 1, alternate_image_two: 1, alternate_image_three: 1, alternate_image_four: 1,
+                aw_thumb_url: 1, merchant_thumb_url: 1, image_borrowed: 1,
             }
         ).lean();
 
@@ -271,7 +252,8 @@ async function main() {
                             return;
                         }
 
-                        if (isLocalProductImagePath(rawUrl)) {
+                        const borrowed = prod.image_borrowed && isLocalProductImagePath(rawUrl) && localFileExists(rawUrl);
+                        if (isLocalProductImagePath(rawUrl) && !borrowed) { // borrowed: look for its own photo again
                             if (localFileExists(rawUrl)) {
                                 skipped++;
                                 return;
@@ -283,6 +265,7 @@ async function main() {
                         }
 
                         const urls = sourceUrls(prod);
+                        if (!urls.length && borrowed) { skipped++; return; }
                         if (!urls.length) {
                             fail++;
                             noImage.push(prod.ean || String(prod._id));
@@ -299,7 +282,9 @@ async function main() {
                             result = await downloadAndConvertToWebP(url, base);
                             if (result) { downloadFrom = url; break; }
                         }
-                        if (!result) {
+                        if (!result && borrowed) {
+                            skipped++; // keep the photo of the same model
+                        } else if (!result) {
                             // Nothing downloadable: keep a remote URL so the site still
                             // tries the AWIN image in the browser.
                             const restoredOk = await restoreAwinUrl({
@@ -315,7 +300,7 @@ async function main() {
                             const $set = { product_image: relPath };
                             // Point the AWIN fallback at the image that actually works.
                             if (downloadFrom && downloadFrom !== prod.awin_image_url) $set.awin_image_url = downloadFrom;
-                            await LiveProduct.updateOne({ _id: prod._id }, { $set });
+                            await LiveProduct.updateOne({ _id: prod._id }, { $set, $unset: { image_borrowed: "" } });
                         }
                     } finally {
                         done++;

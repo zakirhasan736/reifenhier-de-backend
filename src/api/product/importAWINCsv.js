@@ -269,7 +269,7 @@ function feedFingerprint(prod) {
         .map((o) => [o.vendor_id, o.price, o.in_stock !== false, o.original_affiliate_url, o.delivery_cost, o.delivery_time, o.merchant_deep_link, o.aw_product_id])
         .sort((a, b) => String(a[0]).localeCompare(String(b[0])));
     const fields = COMPARE_FIELDS.filter((k) => k !== "offers").map((k) => prod[k] ?? null);
-    const extra = [prod.awin_image_url, prod.width, prod.height, prod.diameter, prod.noise_class, prod.wet_grip, prod.fuel_class, prod.average_rating, prod.review_count];
+    const extra = [prod.awin_image_url, prod.width, prod.height, prod.diameter, prod.noise_class, prod.wet_grip, prod.fuel_class, prod.average_rating, prod.review_count, prod.gallery_images];
     return crypto.createHash("sha1").update(JSON.stringify([offers, fields, extra])).digest("hex");
 }
 
@@ -829,7 +829,8 @@ export async function importAWINCsv(filePath) {
                                 newProd.tyre_label_info = existing.tyre_label_info;
                             }
                             if (Array.isArray(existing.gallery_images) && existing.gallery_images.length) {
-                                newProd.gallery_images = existing.gallery_images;
+                                // keep the scraped gallery, add what the feed has now (a new feed may have more image columns)
+                                newProd.gallery_images = [...new Set([...existing.gallery_images, ...(newProd.gallery_images || [])])].slice(0, 16);
                             }
                             if (!newProd.description && existing.description) {
                                 newProd.description = existing.description;

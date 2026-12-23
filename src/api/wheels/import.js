@@ -26,7 +26,7 @@ import affiliateCloak from '../utils/affiliateCloak.js';
 import { findLogo } from '../utils/logoFinder.js';
 import { getVendorPaymentIcons } from '../utils/vendorPaymentIcons.js';
 import { detectCsvSeparator } from '../utils/awinCsv.js';
-import { collectFeedImages, pickAwinImageUrl, dedupeOffers, hasAwinAffiliateLink, pickOfferPrice, pickDescription } from '../utils/offerUtils.js';
+import { collectFeedImages, pickAwinImageUrl, dedupeOffers, hasAwinAffiliateLink, pickOfferPrice, pickDescription, unwrapProductserve } from '../utils/offerUtils.js';
 import { parseInStock, dropOutOfStockWhenAlternatives } from '../utils/offerPricing.js';
 import { parseFeedUrl, buildFeedUrl, downloadAwinFeed } from '../utils/awinFeedDownload.js';
 import { parseWheelSpecs, isWheelRow, designName, pcdLabel } from './parse.js';
@@ -163,24 +163,7 @@ function readCsv(filePath) {
 
 export const wheelImportStatus = { running: false, lastRun: null, lastResult: null, lastError: null };
 
-/**
- * AWIN's image proxy (images2.productserve.com/?url=ssl:www.reifen.com/…)
- * often can't fetch the shop's photo and answers a 70×70 "No image
- * available" picture, while the shop's own URL works. Unwrap the proxy and
- * try the shop's direct image first; keep the proxied one as a later fallback.
- */
-export function unwrapProductserve(url) {
-  try {
-    const u = new URL(url);
-    if (!/productserve\.com$/i.test(u.hostname)) return null;
-    const inner = u.searchParams.get('url');
-    if (!inner) return null;
-    const direct = inner.replace(/^ssl:/i, 'https://').replace(/^(?!https?:\/\/)/i, 'https://');
-    return /^https?:\/\/[^/]+\.[a-z]{2,}\//i.test(direct) ? direct.replace(/^http:/i, 'https:') : null;
-  } catch {
-    return null;
-  }
-}
+export { unwrapProductserve };
 
 export function orderWheelImages(images = []) {
   const direct = [];

@@ -22,15 +22,20 @@ test('unknown or conditional shipping: nobody is called best total', () => {
   for (const v of ['', 'Kostenlose Lieferung (ab 2 Reifen)'])
     assert.deepEqual(view(pickCardOffers([o('A', 80, '5.90'), o('B', 81.5, '0'), o('C', 82, v)])), [['A', 'best_price'], ['B', 'second_price'], ['C', 'third_price']])
 })
-test('shops within 5% take equal turns as the extra shop, none above it', () => {
-  const offers = [o('A', 80, '0'), o('B', 81, '0'), o('C', 82, '0'), o('D', 83, '0'), o('E', 84, '0'), o('F', 84.5, '0')]
+test('shops within 5% take equal turns in the two extra places, none above it', () => {
+  const offers = [o('A', 80, '0'), o('B', 81, '0'), o('C', 82, '0'), o('D', 83, '0'), o('E', 83.5, '0'), o('F', 84, '0'), o('G', 84.5, '0')]
   const seen = {}
   for (let i = 0; i < 30; i++) {
     const list = pickCardOffers(offers, { seed: 'p1', now: i * H, tolerancePct: 5 })
-    assert.deepEqual(list.slice(0, 3).map((x) => x.vendor), ['A', 'B', 'C']); assert.equal(list[3].spot, 'option')
-    seen[list[3].vendor] = (seen[list[3].vendor] || 0) + 1
+    assert.deepEqual(list.slice(0, 3).map((x) => x.vendor), ['A', 'B', 'C'])
+    assert.equal(list.length, 5)
+    for (const x of list.slice(3)) { assert.equal(x.spot, 'option'); assert.equal(x.extra, true); seen[x.vendor] = (seen[x.vendor] || 0) + 1 }
   }
-  assert.deepEqual(seen, { D: 15, E: 15 })
+  assert.deepEqual(seen, { D: 20, E: 20, F: 20 })
+})
+test('best total and one more shop never name the same shop twice', () => {
+  const offers = [o('A', 80, '5.90'), o('B', 81, '5.90'), o('C', 82, '5.90'), o('D', 83, '0'), o('E', 83.5, '5.90')]
+  assert.deepEqual(view(pickCardOffers(offers)).slice(3), [['D', 'best_total', 'extra'], ['E', 'option', 'extra']])
 })
 test('sold out never gets a label and only fills an empty place', () => {
   assert.deepEqual(view(pickCardOffers([o('A', 80, '0'), o('X', 50, '0', { in_stock: false })])), [['A', 'best_price'], ['X', undefined]])

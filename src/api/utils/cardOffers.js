@@ -1,19 +1,20 @@
 /**
  * Offers on a product card: always the 3 cheapest shops in price order, each with
- * a true label (`spot`), plus at most one more shop (`extra: true`) with its own reason:
+ * a true label (`spot`), plus at most two more shops (`extra: true`) with their own reason:
  *   best_price / second_price / third_price   place by price
  *   best_total   cheapest incl. shipping, only when every shop states its shipping cost
  *   fastest      only when every shop in stock states its delivery time and it is faster
  *                than the best price; at most 15% above the best price
  *   option       (extra only) within 5% of the best price
  * best_total and fastest replace the place label of a shop that is already shown.
- * The extra shop: best_total first, else fastest and option shops take turns. The turn
+ * The extra shops: best_total first, then fastest and option shops take turns. The turn
  * changes every hour per product (not per visitor), so cached pages stay correct and
  * every shop gets the same share of time. Commission is never a factor.
  */
 import { parseDeliveryCost } from "./offerPricing.js";
 
 export const CARD_SLOTS = 3;
+export const EXTRA_SLOTS = 2;
 export const FASTEST_MAX_PCT = 15;
 const HOUR_MS = 3600000;
 
@@ -82,18 +83,17 @@ export function pickCardOffers(sorted = [], { seed = "", now = Date.now(), toler
 
     const rest = buyable.slice(CARD_SLOTS);
     const fastShown = shown.some((o) => fastest.includes(o));
-    let extra;
-    if (rest.includes(bestTotal)) extra = { ...bestTotal, spot: "best_total" };
-    else {
-        const turn = rest
-            .map((o) => {
-                if (!fastShown && fastest.includes(o)) return { ...o, spot: "fastest" };
-                return Number(o.price) <= limit(best, tolerancePct) ? { ...o, spot: "option" } : null;
-            })
-            .filter(Boolean);
-        if (turn.length) extra = turn[(hash(seed) + Math.floor(now / HOUR_MS)) % turn.length];
-    }
-    if (extra) picked.push({ ...extra, extra: true });
+    const extras = rest.includes(bestTotal) ? [{ ...bestTotal, spot: "best_total" }] : [];
+    const turn = rest
+        .filter((o) => !extras.length || o !== bestTotal)
+        .map((o) => {
+            if (!fastShown && fastest.includes(o)) return { ...o, spot: "fastest" };
+            return Number(o.price) <= limit(best, tolerancePct) ? { ...o, spot: "option" } : null;
+        })
+        .filter(Boolean);
+    const start = hash(seed) + Math.floor(now / HOUR_MS);
+    for (let i = 0; i < turn.length && extras.length < EXTRA_SLOTS; i++) extras.push(turn[(start + i) % turn.length]);
+    for (const o of extras) picked.push({ ...o, extra: true });
     return picked;
 }
 
