@@ -21,6 +21,8 @@ import { detectCsvSeparator } from "../src/api/utils/awinCsv.js";
 import { getFeedProductKey, pickRowPrice } from "../src/api/utils/offerPricing.js";
 import { hasAwinAffiliateLink } from "../src/api/utils/offerUtils.js";
 import { isCarTyreGroup } from "../src/api/utils/validators.js";
+import { createOtherShopCollector, otherShopTyre, otherShopTyresMax } from "../src/api/utils/otherShopTyres.js";
+import { isWheelRow } from "../src/api/wheels/parse.js";
 
 dotenv.config();
 
@@ -50,10 +52,11 @@ async function loadCsvPath(arg) {
 const file = await loadCsvPath(process.argv[2]);
 const sep = detectCsvSeparator(file);
 const groups = new Map();
+const otherShops = createOtherShopCollector();
 const publisherIds = {};
 const merchants = {};
 const m = (name) =>
-  (merchants[name] ||= { rows: 0, noKey: 0, noAwinLink: 0, noPrice: 0, groupSkipped: 0, onProducts: 0 });
+  (merchants[name] ||= { rows: 0, noKey: 0, noAwinLink: 0, noPrice: 0, groupSkipped: 0, onProducts: 0, wouldAdd: 0 });
 
 await new Promise((resolve, reject) => {
   fs.createReadStream(file)
@@ -69,6 +72,7 @@ await new Promise((resolve, reject) => {
       } catch { /* ignore */ }
       const key = getFeedProductKey(row);
       if (!key) return s.noKey++;
+      if (!isWheelRow(row, { dedicatedFeed: false })) otherShops.add(key, row);
       if (!(pickRowPrice(row) > 0)) return s.noPrice++;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(row);
@@ -77,15 +81,19 @@ await new Promise((resolve, reject) => {
     .on("error", reject);
 });
 
+const otherKeys = otherShops.pick(otherShopTyresMax());
 const vendorHistogram = {};
 let imported = 0;
-for (const rows of groups.values()) {
+for (const [key, rows] of groups) {
   const ok = isCarTyreGroup(rows);
   const vendors = new Set(rows.map((r) => String(r.merchant_name || "").trim()));
   for (const r of rows) {
     const s = m(String(r.merchant_name || "unknown").trim());
     if (ok) s.onProducts++;
-    else s.groupSkipped++;
+    else {
+      s.groupSkipped++;
+      if (otherKeys.has(key) && otherShopTyre(r)) s.wouldAdd++;
+    }
   }
   if (ok) {
     imported++;
@@ -115,10 +123,13 @@ console.table(
       noPrice: s.noPrice,
       noAwinLink: s.noAwinLink,
       groupSkipped: s.groupSkipped,
+      wouldAdd: s.wouldAdd,
     }))
 );
 console.log(
   "\ngroupSkipped = the merchant sells this EAN but reifen.com doesn't (as a 'Reifen' car tyre), " +
-    "so the whole product is skipped by isCarTyreGroup()."
+    "so the whole product is skipped by isCarTyreGroup().\n" +
+    "wouldAdd = offers of this merchant that come online with IMPORT_OTHER_SHOP_TYRES=1 " +
+    `(${otherKeys.size} products, ${otherShops.stats().comparable} of all candidates at 2+ shops, limit ${otherShopTyresMax()}).`
 );
 fs.unlinkSync(file);
