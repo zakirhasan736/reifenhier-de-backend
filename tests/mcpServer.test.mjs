@@ -32,7 +32,7 @@ test('MCP over HTTP: tools list + calls return reifexa links', async () => {
   const client = new Client({ name: 't', version: '1' })
   await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)))
   const { tools } = await client.listTools()
-  assert.deepEqual(tools.map(t => t.name).sort(), ['get_tyre_offers', 'search_tyres', 'search_wheels', 'tyre_size_calculator', 'tyre_size_overview'])
+  assert.deepEqual(tools.map(t => t.name).sort(), ['get_tyre_offers', 'price_drops', 'search_tyres', 'search_wheels', 'tyre_size_calculator', 'tyre_size_overview'])
   assert.ok(tools.every(t => t.annotations?.readOnlyHint))
   const r = await client.callTool({ name: 'search_tyres', arguments: { size: '205/55 R16', season: 'sommer', brand: 'Conti' } })
   assert.equal(lastFilter.width, '205'); assert.equal(lastFilter.merchant_product_third_category, 'Sommerreifen')
