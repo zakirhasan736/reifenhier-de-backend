@@ -17,6 +17,7 @@
     "test": "node --test \"tests/*.test.*\"",
     "awin:coverage": "node scripts/awin-vendor-coverage.mjs",
     "blogs:seed-2026": "node scripts/seed-blogs-reifen-2026.mjs",
+    "blogs:seed-2027": "node scripts/seed-blogs-2027-reise-felgen.mjs",
     "blogs:seed-winter-preise": "node scripts/seed-blogs-winter-preise-2026.mjs",
     "awin:sync": "node scripts/awin-sync-now.mjs",
     "awin:check": "node scripts/awin-sync-now.mjs --check-only",
