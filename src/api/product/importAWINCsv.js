@@ -17,6 +17,7 @@ import { heartbeat } from "../utils/importLock.js";
 // import { spawn } from "child_process";
 import { isCarTyreGroup, isValidVendor, isValidSecondCategory, isValidThirdCategory } from "../utils/validators.js";
 import { isReifenComRow, isReifenComOffer } from "../utils/reifenCom.js";
+import { createOtherShopCollector, otherShopMasterRow, otherShopTyresEnabled, otherShopTyresMax } from "../utils/otherShopTyres.js";
 import { detectCsvSeparator, parseAwinFeedMeta } from "../utils/awinCsv.js";
 import { isWheelRow } from "../wheels/parse.js";
 import { importWheelsFromRows, wheelsFromMainImportEnabled } from "../wheels/import.js";
@@ -342,7 +343,7 @@ export async function getImportProgress(req, res) {
  * feed and the full in-memory copy pushed awin-cron over its PM2 memory
  * limit ("Stale import lock released (process gone)").
  */
-export function collectCarTyreKeys(filePath, separator) {
+export function collectCarTyreKeys(filePath, separator, otherShops = null) {
     return new Promise((resolve, reject) => {
         const keys = new Set();
         fs.createReadStream(filePath)
@@ -351,6 +352,10 @@ export function collectCarTyreKeys(filePath, separator) {
                 if (isReifenComRow(row) && isValidSecondCategory(row) && isValidThirdCategory(row)) {
                     const k = getProductKey(row);
                     if (k) keys.add(k);
+                }
+                if (otherShops && !isWheelRow(row, { dedicatedFeed: false })) {
+                    const k = getProductKey(row);
+                    if (k) otherShops.add(k, row);
                 }
             })
             .on("end", () => resolve(keys))
@@ -396,6 +401,10 @@ export async function importAWINCsv(filePath) {
         const wheelRows = [];
         // every product key in the feed — products missing here get deleted (unchanged rule)
         const feedKeys = new Set();
+        // car tyres reifen.com does not sell (IMPORT_OTHER_SHOP_TYRES=1)
+        const otherShops = otherShopTyresEnabled() ? createOtherShopCollector() : null;
+        let otherKeys = new Set();
+        let otherInDb = [];
         const collectWheels = wheelsFromMainImportEnabled();
         const vendorsFound = new Set();
         let rowCount = 0;
@@ -425,7 +434,16 @@ export async function importAWINCsv(filePath) {
             },
             { upsert: true }
         ))
-            .then(() => collectCarTyreKeys(filePath, detectCsvSeparator(filePath)))
+            .then(async () => {
+                otherInDb = await LiveProduct.find({ other_shop_only: true }, { ean: 1 }).lean();
+                const carTyreKeys = await collectCarTyreKeys(filePath, detectCsvSeparator(filePath), otherShops);
+                if (otherShops) {
+                    otherKeys = otherShops.pick(otherShopTyresMax(), new Set(otherInDb.map((p) => normalizeEAN(p.ean))));
+                    const st = otherShops.stats();
+                    console.log(`[AWIN] tyres not sold by reifen.com: ${st.found} (${st.comparable} at 2+ shops), importing ${otherKeys.size}`);
+                }
+                return carTyreKeys;
+            })
             .then((carTyreKeys) => {
                 const csvSeparator = detectCsvSeparator(filePath);
                 console.log(`[AWIN] car-tyre products in feed: ${carTyreKeys.size}`);
@@ -476,7 +494,7 @@ export async function importAWINCsv(filePath) {
                 }
                 feedKeys.add(groupKey);
                 // not a car tyre product (no reifen.com car-tyre row) → never imported, don't hold it
-                if (!carTyreKeys.has(groupKey)) {
+                if (!carTyreKeys.has(groupKey) && !otherKeys.has(groupKey)) {
                     importStatus.skipReasons.notCarTyre = (importStatus.skipReasons.notCarTyre || 0) + 1;
                     return;
                 }
@@ -503,7 +521,8 @@ export async function importAWINCsv(filePath) {
                     for (const groupKey of batchKeys) {
                         const vendorRows = grouped[groupKey];
 
-                        if (!isCarTyreGroup(vendorRows)) {
+                        const otherShopOnly = otherKeys.has(groupKey);
+                        if (!otherShopOnly && !isCarTyreGroup(vendorRows)) {
                             importStatus.skipped++;
                             importStatus.debugLog.push(`[SKIP] ${groupKey} - No valid Reifen.com car tyre`);
                             continue;
@@ -524,14 +543,18 @@ export async function importAWINCsv(filePath) {
                                 (parseInStock(a["in_stock"]) ? 0 : 1) - (parseInStock(b["in_stock"]) ? 0 : 1) ||
                                 (pickOfferPrice(a) || Infinity) - (pickOfferPrice(b) || Infinity)
                             );
-                        if (!reifenRows.length) {
+                        if (!otherShopOnly && !reifenRows.length) {
                             // reifen.com row exists but has no AWIN tracking link
                             importStatus.skipped++;
                             importStatus.reifenCom.noAwinLink++;
                             continue;
                         }
-                        const masterRow = reifenRows[0];
-                        importStatus.reifenCom.products++;
+                        const masterRow = otherShopOnly ? otherShopMasterRow(vendorRowsFiltered) : reifenRows[0];
+                        if (!masterRow) {
+                            importStatus.skipped++;
+                            continue;
+                        }
+                        if (!otherShopOnly) importStatus.reifenCom.products++;
 
                         const vendorPrices = vendorRowsFiltered
                             .map((r) => pickOfferPrice(r))
@@ -719,6 +742,7 @@ export async function importAWINCsv(filePath) {
                             lastIndex,
                             last_imported_at: new Date(),
                             group_key: groupKey,
+                            other_shop_only: otherShopOnly,
 
                             // ✅ NEW: inline slug creation (EAN appended for uniqueness)
                             slug: buildProductSlug(masterRow["brand_name"], masterRow["product_name"], ean),
@@ -880,6 +904,20 @@ export async function importAWINCsv(filePath) {
                     importStatus.deleted = deleted.deletedCount || 0;
                 } else {
                     importStatus.deleted = 0;
+                }
+
+                // Tyres from other shops that this run did not pick (switched off, over the
+                // limit, sold out everywhere): remove them, their prices would go stale.
+                // Skipped when the feed looked incomplete, like the deletion above.
+                if (deleteRatio <= maxDeleteRatio) {
+                    const dropped = otherInDb.map((p) => p.ean).filter((ean) => {
+                        const key = normalizeEAN(ean);
+                        return csvEanSet.has(key) && !products_seen.has(key);
+                    });
+                    if (dropped.length) {
+                        const r = await LiveProduct.deleteMany({ ean: { $in: dropped }, other_shop_only: true });
+                        importStatus.deleted += r.deletedCount || 0;
+                    }
                 }
 
                 importStatus.done = true;

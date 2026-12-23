@@ -43,6 +43,8 @@ const ProductSchema = new mongoose.Schema({
   ean: { type: String, required: true, unique: true },
   // fingerprint of the last imported AWIN data — unchanged products are skipped
   import_hash: { type: String },
+  // not sold by reifen.com, imported from another shop (utils/otherShopTyres.js)
+  other_shop_only: { type: Boolean, default: undefined },
   // compact best-price series for sparklines: { points: [[YYYY-MM-DD, price]], updated_at }
   price_trend: { type: mongoose.Schema.Types.Mixed },
   aw_product_id: String,
