@@ -56,6 +56,7 @@ const ProductSchema = new mongoose.Schema({
   category_id: String,
   product_image: String,
   awin_image_url: String,
+  image_borrowed: Boolean, // photo of the same tyre model in another size (no own photo found)
   description: String,
   dimensions: String,
   colour: String,

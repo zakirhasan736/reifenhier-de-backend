@@ -51,8 +51,9 @@ test('wheelFilter: missing or empty params add no price/ET limits', () => {
   assert.deepEqual(wheelFilter({ et_min: '0' }).et, { $gte: 0 })
 })
 
-test('toCard keeps top 3 offers without raw affiliate URLs', () => {
-  const c = toCard({ slug: 's', offers: [{ price: 3, original_affiliate_url: 'x', vendor: 'c' }, { price: 1, vendor: 'a' }, { price: 2, vendor: 'b' }, { price: 4, vendor: 'd' }] })
-  assert.deepEqual(c.offers.map((o) => o.vendor), ['a', 'b', 'c'])
-  assert.ok(!('original_affiliate_url' in c.offers[2]))
+test('toCard: three cheapest shops and one extra with labels, real shop count, no raw affiliate URLs', () => {
+  const c = toCard({ _id: 'w', slug: 's', offerCount: 3, offers: [{ price: 103, original_affiliate_url: 'x', vendor: 'c' }, { price: 100, vendor: 'a' }, { price: 102, vendor: 'b' }, { price: 104, vendor: 'd' }, { price: 190, vendor: 'e' }, { price: 90, vendor: 'sold', in_stock: false }] })
+  assert.deepEqual(c.offers.map((o) => [o.vendor, o.spot, o.extra]), [['a', 'best_price', undefined], ['b', 'second_price', undefined], ['c', 'third_price', undefined], ['d', 'option', true]])
+  assert.equal(c.offerCount, 6)
+  assert.ok(c.offers.every((o) => !('original_affiliate_url' in o)))
 })

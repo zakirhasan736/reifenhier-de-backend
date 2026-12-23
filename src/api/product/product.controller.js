@@ -4,7 +4,7 @@ import Click from '../../models/click.js';
 import AwinTransaction from '../../models/awinTransaction.js';
 import { startCsvImportAsync } from "./importAWINCsv.js";
 import { modelKey, sizeComparison } from "./productFacts.js";
-import { pickCardOffers } from "../utils/cardOffers.js";
+import { pickCardOffers, pickHighlights } from "../utils/cardOffers.js";
 
 // Same-size peers for the comparison box, cached per size (1 h).
 const sizePeerCache = new Map();
@@ -209,7 +209,7 @@ export const productLists = async (req, res) => {
                     main_price: toNumericPrice(product.main_price),
                     offers: pickCardOffers(stats.sorted, { seed: product._id }),
                     savings_percent: stats.savings_percent || product.savings_percent || "0%",
-                    total_offers: product.total_offers || stats.sorted.length || 1,
+                    total_offers: stats.sorted.length || Number(product.total_offers) || 0,
                     cheapest_vendor: stats.cheapestOffer
                         ? { ...(product.cheapest_vendor || {}), ...stats.cheapestOffer, price: stats.cheapest }
                         : product.cheapest_vendor,
@@ -491,6 +491,8 @@ export const getProductDetails = async (req, res) => {
             expensive_offer: offerStats.expensive || toNumericPrice(product.expensive_offer),
             savings_percent: offerStats.savings_percent || product.savings_percent || "0%",
             offers: offerStats.sorted,
+            total_offers: offerStats.sorted.length,
+            highlight_offers: pickHighlights(offerStats.sorted, { seed: product._id }),
             cheapest_vendor: offerStats.cheapestOffer
                 ? { ...(product.cheapest_vendor || {}), ...offerStats.cheapestOffer, price: offerStats.cheapest }
                 : product.cheapest_vendor,
@@ -577,6 +579,7 @@ export const getProductDetails = async (req, res) => {
                 expensive_offer: stats.expensive || toNumericPrice(p.expensive_offer),
                 savings_percent: stats.savings_percent || p.savings_percent || "0%",
                 offers: pickCardOffers(stats.sorted, { seed: p._id }),
+                total_offers: stats.sorted.length,
                 };
             });
             return res.status(200).json({
@@ -664,11 +667,13 @@ export const getProductDetails = async (req, res) => {
             expensive_offer: stats.expensive || toNumericPrice(p.expensive_offer),
             savings_percent: stats.savings_percent || p.savings_percent || "0%",
             offers: pickCardOffers(stats.sorted, { seed: p._id }),
+            total_offers: stats.sorted.length,
             };
         });
 
         // Cache for future
-        setCachedRelatedProducts?.(cacheKey, relatedProducts);
+        // all offers, not the picked ones: pick and shop count are made fresh on every read
+        setCachedRelatedProducts?.(cacheKey, related);
 
         return res.status(200).json({
             product: formattedProduct,
@@ -796,6 +801,7 @@ export const getLatestProducts = async (req, res) => {
             search_price: stats.cheapest || toNumericPrice(p.search_price),
             savings_percent: stats.savings_percent || p.savings_percent || "0%",
             offers: pickCardOffers(stats.sorted, { seed: p._id }),
+            total_offers: stats.sorted.length,
             };
         });
 
@@ -1090,6 +1096,7 @@ export const getFeaturedProducts = async (req, res) => {
             search_price: stats.cheapest || toNumericPrice(p.search_price),
             savings_percent: stats.savings_percent || p.savings_percent || "0%",
             offers: pickCardOffers(stats.sorted, { seed: p._id }),
+            total_offers: stats.sorted.length,
             };
         });
 
@@ -1713,7 +1720,7 @@ export const listingShowcase = async (req, res) => {
                 merchant_product_third_category: product.merchant_product_third_category || '',
                 cheapest_offer: stats.cheapest || toNumericPrice(product.cheapest_offer) || toNumericPrice(product.search_price),
                 expensive_offer: stats.expensive || toNumericPrice(product.expensive_offer),
-                total_offers: Number(product.total_offers) || stats.sorted.length || 0,
+                total_offers: stats.sorted.length || Number(product.total_offers) || 0,
                 price_trend: { points: trendPoints(product.price_trend) },
                 highlight: {
                     sales: sales?.sales || 0,

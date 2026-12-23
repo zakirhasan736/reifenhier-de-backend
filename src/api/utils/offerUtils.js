@@ -97,7 +97,25 @@ export function pickReviewFields(rows = []) {
   return { average_rating: 0, rating: 0, review_count: 0, reviews: 0 };
 }
 
-const IMAGE_FIELDS = [
+/**
+ * AWIN's image proxy (images.productserve.com/?url=…) answers with a grey "No image
+ * available" picture instead of an error. The shop's own URL is inside: use it first.
+ */
+export function unwrapProductserve(url) {
+  try {
+    const u = new URL(url);
+    if (!/productserve\.com$/i.test(u.hostname)) return null;
+    const inner = u.searchParams.get("url");
+    if (!inner) return null;
+    const direct = inner.replace(/^ssl:/i, "https://").replace(/^(?!https?:\/\/)/i, "https://");
+    return /^https?:\/\/[^/]+\.[a-z]{2,}\//i.test(direct) ? direct.replace(/^http:/i, "https:") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Every image column AWIN offers: feature, large/poster, gallery, thumbnails last. */
+export const IMAGE_FIELDS = [
   "large_image",
   "merchant_image_url",
   "aw_image_url",
@@ -143,8 +161,8 @@ export function collectFeedImages(rows = [], masterRow = {}) {
   for (const row of ordered) {
     for (const field of IMAGE_FIELDS) add(row[field]);
   }
-  add(masterRow.merchant_thumb_url);
-  add(masterRow.aw_thumb_url);
+  // thumbnails of every shop, not only the main one: better small than none
+  for (const row of ordered) { add(row.merchant_thumb_url); add(row.aw_thumb_url); }
   return urls;
 }
 

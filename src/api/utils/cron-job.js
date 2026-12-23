@@ -76,9 +76,9 @@ async function removeDuplicateEANs() {
 }
 
 let afterImportRunning = false;
-function runStep(script) {
+function runStep(script, args = []) {
     return new Promise((resolve) => {
-        const child = spawn(process.execPath, [script], { stdio: "inherit" });
+        const child = spawn(process.execPath, [script, ...args], { stdio: "inherit" });
         child.on("close", (code) => resolve(code));
         child.on("error", () => resolve(-1));
     });
@@ -97,7 +97,7 @@ function runAfterImportJobs() {
         const c1 = await runStep("src/api/utils/scrapeMissingReifenData.js");
         console.log(`✅ [STEP 2] Scraper finished (exit ${c1}).`);
         console.log("🖼  [STEP 3] Product image sync (background)...");
-        const c2 = await runStep("src/api/utils/uploadProductImages.js");
+        const c2 = await runStep("scripts/images-fill.mjs", ["--no-shops"]);
         console.log(`✅ [STEP 3] Image sync finished (exit ${c2}).`);
         // Last step of every import: shop-page price of every offer, all products.
         console.log("💶 [STEP 4] Shop prices for the full catalog (last step)...");

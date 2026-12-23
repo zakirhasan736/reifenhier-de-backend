@@ -1,5 +1,7 @@
 import Wishlist from '../../models/wishlist.js';
 import Product from '../../models/product.js';
+import { liveOffers } from '../product/cheapestTyres.js';
+import { pickCardOffers } from '../utils/cardOffers.js';
 
 // Add to wishlist
 export async function addWishlist(req, res) {
@@ -45,7 +47,10 @@ export async function getWishlist(req, res) {
         const products = await Product.find({ _id: { $in: productIds } }).lean();
         const map = {};
         products.forEach(prod => {
-            map[prod._id.toString()] = prod;
+            const live = liveOffers(prod.offers);
+            map[prod._id.toString()] = live.length
+                ? { ...prod, total_offers: (prod.offers || []).filter((o) => Number(o.price) > 0).length, offers: pickCardOffers(live, { seed: prod._id }) }
+                : prod;
         });
 
         const ordered = entries

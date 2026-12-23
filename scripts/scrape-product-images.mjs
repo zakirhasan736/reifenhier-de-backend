@@ -85,6 +85,7 @@ function localFileOk(rel) {
 
 /** Does this product currently have an image the site can show? */
 function hasWorkingImage(p) {
+  if (p.image_borrowed) return false // photo of the same model in another size: look for its own
   const img = String(p.product_image || '')
   if (img.startsWith('/images/product-image/')) return localFileOk(img)
   return false // remote or empty → the daily job couldn't download it
@@ -217,7 +218,7 @@ const col = mongoose.connection.db.collection('products')
 
 const query = ONLY_EAN ? { ean: ONLY_EAN } : {}
 const cursor = col.find(query, {
-  projection: { ean: 1, product_name: 1, product_image: 1, merchant_deep_link: 1, 'offers.vendor': 1, 'offers.merchant_deep_link': 1, 'offers.in_stock': 1 },
+  projection: { image_borrowed: 1, ean: 1, product_name: 1, product_image: 1, merchant_deep_link: 1, 'offers.vendor': 1, 'offers.merchant_deep_link': 1, 'offers.in_stock': 1 },
 })
 
 const targets = []
@@ -254,7 +255,7 @@ async function handle(p) {
           const rel = saveWebp(webp, filename)
           await col.updateOne(
             { _id: p._id },
-            { $set: { product_image: rel, scraped_image_url: img, scraped_image_page: url, scraped_image_at: new Date() } }
+            { $set: { product_image: rel, scraped_image_url: img, scraped_image_page: url, scraped_image_at: new Date() }, $unset: { image_borrowed: '' } }
           )
           report.push([ean, 'fixed', vendor, url, img, rel, ''])
           return true
