@@ -77,7 +77,7 @@ const since = new Date(new Date(`${days[0]}T00:00:00`).getTime() - 2 * 3600e3)
 const [clicks, sales] = await Promise.all([
   db.collection('clicks').find(
     { clicked_at: { $gte: since } },
-    { projection: { clicked_at: 1, vendor: 1, vendor_id: 1, awin_merchant_id: 1, awin_affiliate_id: 1, clickref: 1, uuid: 1, ip: 1, behavior: 1 } }
+    { projection: { clicked_at: 1, vendor: 1, vendor_id: 1, awin_merchant_id: 1, awin_affiliate_id: 1, clickref: 1, uuid: 1, ip: 1, behavior: 1, suspect: 1 } }
   ).toArray(),
   db.collection('awin_transactions').find(
     { $or: [{ transactionDate: { $gte: since } }, { createdAt: { $gte: since } }] },
@@ -93,9 +93,11 @@ for (const c of clicks) {
   const mid = String(c.awin_merchant_id || c.vendor_id || c.vendor || '?')
   if (c.vendor) names.set(mid, c.vendor)
   const k = `${dayKey(c.clicked_at)}|${mid}`
-  const o = ours.get(k) || { clicks: 0, visitors: new Set() }
+  const o = ours.get(k) || { clicks: 0, bots: 0, visitors: new Set() }
   o.clicks++
-  o.visitors.add(c.uuid && c.uuid !== 'guest' ? c.uuid : `ip:${c.ip}`)
+  // bots are shown but never compared with AWIN: AWIN does not count them either
+  if (c.suspect) o.bots++
+  else o.visitors.add(c.uuid && c.uuid !== 'guest' ? c.uuid : `ip:${c.ip}`)
   ours.set(k, o)
   const p = linkProblems.get(mid) || { total: 0, noAffiliate: 0, wrongAffiliate: 0, noClickref: 0 }
   p.total++
@@ -138,7 +140,7 @@ const merchants = [...new Set([...ours.keys(), ...stored.keys()].map((k) => k.sp
 
 console.log(`\nAWIN click & sale audit – ${days[0]} … ${days[days.length - 1]} (${TZ})`)
 if (awinError) console.log(`⚠  ${awinError}`)
-console.log('\n' + pad('Day', 11) + pad('Shop', 22) + pad('our clicks', 11) + pad('visitors', 9) + pad('AWIN clicks', 12) + pad('arrived', 8) + pad('AWIN sales', 11) + pad('stored', 7) + 'verdict')
+console.log('\n' + pad('Day', 11) + pad('Shop', 22) + pad('our clicks', 11) + pad('bots', 6) + pad('visitors', 9) + pad('AWIN clicks', 12) + pad('arrived', 8) + pad('AWIN sales', 11) + pad('stored', 7) + 'verdict')
 
 const findings = []
 for (const mid of merchants) {
@@ -157,7 +159,7 @@ for (const mid of merchants) {
     } else if (!awinError) verdict = vis >= 3 ? '✗ merchant missing in AWIN report' : 'ok'
     if (verdict !== 'ok') findings.push(`${d} ${names.get(mid) || mid}: ${verdict}`)
     console.log(
-      pad(d, 11) + pad(names.get(mid) || mid, 22) + pad(our, 11) + pad(vis, 9) + pad(a ? a.clicks : '–', 12) +
+      pad(d, 11) + pad(names.get(mid) || mid, 22) + pad(our, 11) + pad(o?.bots || 0, 6) + pad(vis, 9) + pad(a ? a.clicks : '–', 12) +
         pad(a ? pct(a.clicks, vis) : '–', 8) + pad(a ? a.sales : '–', 11) + pad(s?.sales || 0, 7) + verdict
     )
   }
@@ -215,6 +217,8 @@ for (const mid of merchants) {
 console.log(findings.length ? `\nFindings:\n  - ${findings.join('\n  - ')}` : '\n✓ No tracking problem found: clicks reach AWIN and every AWIN sale is in our database.')
 console.log(`
 How to read it
+  bots      clicks without the browser marker (js=1) or in bot bursts; not in visitors. The marker
+            exists since 22 Dec 2026, older bot clicks still count as visitors.
   arrived   AWIN clicks ÷ our unique visitors. 60–100% is normal (AWIN removes repeat clicks
             and bots). Near 0% means the shop's links do not reach AWIN.
   AWIN sales  what AWIN attributes to Reifexa. Shops report sales to AWIN themselves, often

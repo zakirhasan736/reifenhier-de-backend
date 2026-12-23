@@ -22,7 +22,7 @@ test('vendor exit redirects to AWIN immediately even when the database is unavai
   const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
   const started = Date.now()
   const res = await fetch(
-    `http://127.0.0.1:${port}/r/${token}?product=665f1c2b9a1e4b0012345678&vendor=reifen.com&vendorId=11111&from=product-card`,
+    `http://127.0.0.1:${port}/r/${token}?product=665f1c2b9a1e4b0012345678&vendor=reifen.com&vendorId=11111&from=product-card&js=1`,
     { redirect: 'manual', headers: { 'user-agent': ua } }
   )
   const ms = Date.now() - started
@@ -56,4 +56,22 @@ test('Giga: the AWIN link is used as it is (no domain rewrite)', async () => {
   assert.equal(out.searchParams.get('m'), '9352')
   assert.equal(out.searchParams.get('ued'), null)
   assert.match(out.searchParams.get('clickref'), /^rx-/)
+})
+
+test('a request without the browser marker goes to /to, never straight to AWIN', async () => {
+  const app = express()
+  app.use(router)
+  const server = app.listen(0)
+  const token = affiliateCloak.encodeAffiliateUrl('https://www.awin1.com/pclick.php?p=123&a=2985775&m=11111')
+  const ua = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
+  const url = `http://127.0.0.1:${server.address().port}/r/${token}?vendorId=11111&from=product-card`
+  const direct = await fetch(url, { redirect: 'manual', headers: { 'user-agent': ua } })
+  // the site's own /to route already asked: do not bounce it back (loop)
+  const viaTo = await fetch(url, { redirect: 'manual', headers: { 'user-agent': ua, 'x-client-ip': '91.64.12.34' } })
+  server.close()
+  const loc = new URL(direct.headers.get('location'))
+  assert.equal(loc.pathname, '/to')
+  assert.equal(loc.searchParams.get('t'), token)
+  assert.equal(loc.searchParams.get('vendorId'), '11111')
+  assert.equal(new URL(viaTo.headers.get('location')).hostname, 'www.awin1.com')
 })

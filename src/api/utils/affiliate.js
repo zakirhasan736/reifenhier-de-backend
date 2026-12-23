@@ -435,6 +435,20 @@ async function handleVendorExit(req, res, token) {
     return res.redirect(302, `${frontend}/produkte`)
   }
 
+  // No js=1 marker: nobody clicked this in a browser. Send it to the site's /to
+  // page instead of AWIN: a real browser continues to the shop by itself there, a
+  // bot that only follows links never gets the AWIN address.
+  // Requests that already come from /to (x-client-ip) are never sent back: no loop.
+  if (REQUIRE_JS && q.js !== '1' && req.headers['x-client-ip'] === undefined) {
+    const back = new URLSearchParams()
+    back.set('t', String(token))
+    for (const [k, v] of Object.entries(q)) {
+      if (typeof v === 'string' && k !== 't' && k !== 'token') back.set(k, v)
+    }
+    setExitHeaders(res)
+    return res.redirect(302, `${frontend}/to?${back.toString()}`)
+  }
+
   const campaignId = process.env.AWIN_CAMPAIGN_ID || '566'
   const exitUrl = await buildVendorExitTarget(decodedUrl, { productId, uuid, from, vendor, vendorId, campaignId })
 
@@ -461,7 +475,7 @@ async function handleVendorExit(req, res, token) {
     trafficSource: String(req.query.src || '').slice(0, 60),
     // js=1 is added by the site's script at the moment a person clicks; a bot
     // that only reads the HTML and requests the link does not have it.
-    jsConfirmed: req.query.js === '1',
+    jsConfirmed: q.js === '1',
     trafficChannel: String(req.query.ch || '').slice(0, 20),
     awinAffiliateId: extractAwinAffiliateId(exitUrl) || '',
     awinMerchantId: extractAwinMerchantId(exitUrl) || vendorId || '',
