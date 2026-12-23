@@ -5,38 +5,43 @@ import { maxDeliveryDays, pickCardOffers } from '../src/api/utils/cardOffers.js'
 
 const o = (vendor, price, delivery_cost, extra = {}) => ({ vendor, price, delivery_cost, ...extra })
 const H = 3600000
-const view = (list) => list.map((x) => [x.vendor, x.spot, ...(x.extra ? ['extra'] : [])])
+const view = (list) => list.map((x) => [x.vendor, x.spot])
 
-test('always the three cheapest in price order; best total is labelled where it stands', () => {
+test('cheapest first, best total second, a close shop third', () => {
   const offers = [o('A', 80, '5.90'), o('B', 81.5, '0.00'), o('C', 82, '4,90'), o('D', 95, '0')]
-  assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['B', 'best_total'], ['C', 'third_price']])
+  assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['B', 'best_total'], ['C', 'option']])
 })
-test('best total outside the three becomes the extra shop', () => {
-  const offers = [o('A', 80, '5.90'), o('B', 81, '5.90'), o('C', 82, '5.90'), o('D', 83, '0')]
-  assert.deepEqual(view(pickCardOffers(offers)).at(-1), ['D', 'best_total', 'extra'])
+
+test('one unknown shipping cost: nobody is called best total', () => {
+  const offers = [o('A', 80, '5.90'), o('B', 81.5, '0'), o('C', 82, '')]
+  assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['B', 'second_price'], ['C', 'option']])
 })
-test('unknown or conditional shipping: nobody is called best total', () => {
-  assert.equal(parseDeliveryCost('Kostenlose Lieferung (ab 2 Reifen)'), undefined)
-  assert.equal(parseDeliveryCost('Kostenlos'), 0)
-  assert.equal(parseDeliveryCost('5.95'), 5.95)
-  for (const v of ['', 'Kostenlose Lieferung (ab 2 Reifen)'])
-    assert.deepEqual(view(pickCardOffers([o('A', 80, '5.90'), o('B', 81.5, '0'), o('C', 82, v)])), [['A', 'best_price'], ['B', 'second_price'], ['C', 'third_price']])
-})
-test('shops within 5% take equal turns as the extra shop, none above it', () => {
+
+test('every shop within the limit gets the same share, none above it', () => {
   const offers = [o('A', 80, '0'), o('B', 81, '0'), o('C', 82, '0'), o('D', 83, '0'), o('E', 84, '0'), o('F', 84.5, '0')]
   const seen = {}
   for (let i = 0; i < 30; i++) {
-    const list = pickCardOffers(offers, { seed: 'p1', now: i * H, tolerancePct: 5 })
-    assert.deepEqual(list.slice(0, 3).map((x) => x.vendor), ['A', 'B', 'C']); assert.equal(list[3].spot, 'option')
-    seen[list[3].vendor] = (seen[list[3].vendor] || 0) + 1
+    const third = pickCardOffers(offers, { seed: 'p1', now: i * H, tolerancePct: 5 })[2].vendor
+    seen[third] = (seen[third] || 0) + 1
   }
-  assert.deepEqual(seen, { D: 15, E: 15 })
+  assert.deepEqual(seen, { C: 10, D: 10, E: 10 })
 })
-test('sold out never gets a label and only fills an empty place', () => {
-  assert.deepEqual(view(pickCardOffers([o('A', 80, '0'), o('X', 50, '0', { in_stock: false })])), [['A', 'best_price'], ['X', undefined]])
+
+test('out of stock never gets a label and only fills an empty place', () => {
+  const offers = [o('A', 80, '0'), o('X', 50, '0', { in_stock: false })]
+  assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['X', undefined]])
   assert.equal(pickCardOffers([o('X', 50, '0', { in_stock: false })])[0].spot, undefined)
   assert.deepEqual(pickCardOffers([]), [])
 })
+
+test('"free from 2 tyres" is a condition, not 2 euro and not free for one tyre', () => {
+  assert.equal(parseDeliveryCost('Kostenlose Lieferung (ab 2 Reifen)'), undefined)
+  assert.equal(parseDeliveryCost('Kostenlos'), 0)
+  assert.equal(parseDeliveryCost('5.95'), 5.95)
+  const offers = [o('A', 80, '5.90'), o('B', 81.5, '0'), o('ReifenDirekt.de', 82, 'Kostenlose Lieferung (ab 2 Reifen)')]
+  assert.deepEqual(view(pickCardOffers(offers)), [['A', 'best_price'], ['B', 'second_price'], ['ReifenDirekt.de', 'option']])
+})
+
 test('delivery days from the shop texts', () => {
   assert.equal(maxDeliveryDays({ delivery_time: 'sofort versandfertig, Lieferfrist 5-7 Werktage' }), 7)
   assert.equal(maxDeliveryDays({ delivery_time: '1 - 3 Werktage' }), 3)
@@ -50,16 +55,18 @@ const REAL = [ // Triangle TW401 205/55 R16, 23 Dec 2026
   t('Reifentiefpreis DE', 42.76, '0', ''), t('reifen DE', 44.34, '0.00', 'sofort versandfertig, Lieferfrist 5-7 Werktage'),
   t('Reifen24 DE', 47.55, '5.95', 'sofort versandfertig, Lieferfrist 1-3 Werktage'), t('Reifen.com', 51.5, '0.00', '2-5 Werktage'),
 ]
-test('real prices: the fastest shop is labelled among the three', () => {
+test('nobody close in price: the fastest shop gets the third spot', () => {
   assert.deepEqual(view(pickCardOffers(REAL)), [['Reifentiefpreis DE', 'best_price'], ['reifen DE', 'second_price'], ['Reifen24 DE', 'fastest']])
 })
-test('the fastest shop outside the three is the extra shop', () => {
-  const offers = [REAL[0], REAL[1], t('Reifen.com', 45.5, '0', '2-5 Werktage'), REAL[2]]
-  assert.deepEqual(view(pickCardOffers(offers)).at(-1), ['Reifen24 DE', 'fastest', 'extra'])
+test('equally fast shops take turns', () => {
+  const offers = [...REAL.slice(0, 2), t('Goodwheel DE', 47.15, '5.95', '1-3 Werktage'), ...REAL.slice(2)]
+  const seen = {}
+  for (let i = 0; i < 24; i++) { const v = pickCardOffers(offers, { now: i * H })[2]; seen[v.vendor] = (seen[v.vendor] || 0) + 1; assert.equal(v.spot, 'fastest') }
+  assert.deepEqual(seen, { 'Goodwheel DE': 12, 'Reifen24 DE': 12 })
 })
-test('no "fastest" when it is not certain, already the best price, or too expensive', () => {
-  const none = (offers) => assert.ok(!pickCardOffers(offers).some((x) => x.spot === 'fastest'))
-  none([...REAL, t('Neu', 60, '0', '')])
-  none([t('Schnell', 42, '0', '1-3 Werktage'), ...REAL.slice(1)])
-  none([REAL[0], REAL[1], t('Reifen24 DE', 49.5, '0', '1-3 Werktage')])
+test('no "fastest" when it is not certain, already shown, or too expensive', () => {
+  const third = (offers) => pickCardOffers(offers)[2].spot
+  assert.equal(third([...REAL, t('Neu', 60, '0', '')]), undefined)
+  assert.equal(third([t('Schnell', 42, '0', '1-3 Werktage'), ...REAL.slice(1)]), undefined)
+  assert.equal(third([REAL[0], REAL[1], t('Reifen24 DE', 49.5, '0', '1-3 Werktage')]), undefined)
 })
