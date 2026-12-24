@@ -21,6 +21,7 @@ import {
 } from './ops.controller.js';
 import { autoApiOverview } from './autoApi.js';
 import { conversionReport } from './conversion.js';
+import { subscribers } from './subscribers.js';
 import { awinClickCompare } from './awinCompare.js';
 
 const router = express.Router();
@@ -29,6 +30,7 @@ router.use(requireAdmin);
 router.get('/stream', stream);
 router.get('/auto-api', autoApiOverview);
 router.get('/overview', overview);
+router.get('/subscribers', subscribers);
 router.get('/series', series);
 router.get('/transactions', transactions);
 router.get('/homepage', homepageSession);

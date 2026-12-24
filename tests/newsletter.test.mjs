@@ -94,3 +94,11 @@ test("own campaign text cannot bring in HTML", () => {
     const m = buildCampaign({ subject: "Hi", message: "<script>x</script>", imageUrl: "javascript:1", links: readerLinks(ID) });
     assert.ok(!/<script|javascript:/.test(m.html));
 });
+
+test("ops table: confirmed, waiting, left", async () => {
+    const { stateOf } = await import("../src/api/ops/subscribers.js");
+    assert.equal(stateOf({ status: "subscribed", confirmedAt: new Date() }), "confirmed");
+    assert.equal(stateOf({ status: "subscribed" }), "waiting"); // from before the confirmation email existed
+    assert.equal(stateOf({ status: "pending" }), "waiting");
+    assert.equal(stateOf({ status: "unsubscribed", confirmedAt: new Date() }), "unsubscribed");
+});

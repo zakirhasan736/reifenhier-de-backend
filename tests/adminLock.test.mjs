@@ -12,6 +12,7 @@ const mounts = {
     "/api/blogs": "../src/api/blogs/blog.routes.js",
     "/api/faq": "../src/api/faq/faq.routes.js",
     "/api/products": "../src/api/product/product.routes.js",
+    "/api/ops": "../src/api/ops/ops.routes.js",
     "/api/auth": "../src/api/auth/auth.routes.js",
 };
 const app = express();
@@ -24,6 +25,7 @@ test.after(() => server.close());
 const locked = [
     ["GET", "/api/newsletter/subscribers"],
     ["GET", "/api/newsletter/export"],
+    ["GET", "/api/ops/subscribers"],
     ["POST", "/api/newsletter/send-campaign"],
     ["DELETE", "/api/vendors/vendor/x"],
     ["DELETE", "/api/admin/product/x"],
