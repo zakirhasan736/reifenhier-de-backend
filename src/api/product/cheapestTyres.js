@@ -33,7 +33,7 @@ export function cheapestPerSize(rows) {
     return [...bySize.values()].sort((a, b) => a.price - b.price);
 }
 
-async function load(category) {
+export async function cheapestRows(category) {
     const rows = await Product.find({ cheapest_offer: { $gt: 0 }, merchant_product_third_category: category, $or: POPULAR_SIZES })
         .select("slug product_name width height diameter offers.price offers.in_stock")
         .lean();
@@ -63,7 +63,7 @@ export async function getCheapestTyres(req, res) {
         }
         let hit = cache.get(category);
         if (!hit || Date.now() - hit.at > CACHE_MS) {
-            hit = { at: Date.now(), rows: load(category) };
+            hit = { at: Date.now(), rows: cheapestRows(category) };
             cache.set(category, hit);
             hit.rows.catch(() => cache.delete(category));
         }

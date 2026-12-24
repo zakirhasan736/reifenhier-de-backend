@@ -1,16 +1,15 @@
 import NewsletterSubscriber from "../../models/NewsletterSubscriber.js";
-import sgMail from "@sendgrid/mail";
 import ExcelJS from "exceljs";
 
-import { generateUnsubscribeToken, verifyUnsubscribeToken } from "../utils/newsletterToken.js";
+import { readToken, readOldToken } from "../utils/newsletterToken.js";
+import { resolveClientIp } from "../utils/affiliate.js";
 import { sendNewsletterLead } from "../utils/gmailMailer.js";
 import { upsertNewsletterLead } from "../utils/googleSheetLeads.js";
-
-if (process.env.SENDGRID_API_KEY) {
-    sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-} else {
-    console.warn('[NEWSLETTER] SENDGRID_API_KEY missing — email sending disabled');
-}
+import { cleanSize, SIZES } from "./content.js";
+import { buildCampaign } from "./render.js";
+import { readerLinks, unsubscribeHeaders } from "./links.js";
+import { mailService, sendMail } from "./mailer.js";
+import { sendConfirmation } from "./issue.js";
 
 function toCsv(rows, fields) {
     const escape = (value) => {
@@ -24,186 +23,135 @@ function toCsv(rows, fields) {
     return `${header}\n${body}`;
 }
 
+/** Stored with every sign-up. Keep it the same as the text under the form (Footer.tsx). */
+export const CONSENT_TEXT =
+    "Mit „Abonnieren“ bestellen Sie unsere E-Mails mit Reifen- und Felgenangeboten (wöchentlich und monatlich). Abmelden geht jederzeit über den Link in jeder E-Mail.";
+const PENDING_DAYS = 30;
+
+/** Tell the owner and the Google Sheet. A problem there must never lose the reader. */
+async function shareLead(reader, status) {
+    try {
+        await sendNewsletterLead({ email: reader.email, source: reader.source, ip: reader.ip, status });
+    } catch (err) {
+        console.error("[Newsletter LEAD MAIL]", err.message);
+    }
+    await shareSheet(reader);
+}
+async function shareSheet(reader) {
+    try {
+        await upsertNewsletterLead({
+            email: reader.email, status: reader.status, source: reader.source, ip: reader.ip,
+            subscribedAt: reader.subscribedAt, updatedAt: new Date(),
+        });
+    } catch (err) {
+        console.error("[Newsletter SHEET]", err.message);
+    }
+}
+
 /**
- * @desc Subscribe to newsletter
+ * @desc Sign up: saves the address and sends the confirmation email (double opt-in).
+ *       The answer is the same for known and new addresses, so nobody can find out who is a reader.
  * @route POST /api/newsletter/subscribe
  */
 export const subscribeNewsletter = async (req, res) => {
     try {
-        const { email, source } = req.body;
+        const email = String(req.body.email || "").trim().toLowerCase();
+        const source = String(req.body.source || "footer_form").slice(0, 60);
+        const ip = resolveClientIp(req);
+        const now = new Date();
 
-        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-            return res.status(400).json({
-                success: false,
-                message: "Ungültige E-Mail-Adresse.",
-            });
-        }
+        let reader = await NewsletterSubscriber.findOne({ email });
+        if (!(reader?.status === "subscribed" && reader.confirmedAt)) {
+            const back = reader?.status === "unsubscribed";
+            reader ||= new NewsletterSubscriber({ email, subscribedAt: now });
+            if (back) { reader.reSubscribedAt = now; reader.confirmedAt = undefined; }
+            Object.assign(reader, { status: "pending", source, ip, consentText: CONSENT_TEXT });
+            await reader.save();
 
-        const normalizedEmail = String(email).trim().toLowerCase();
-        const frontendUrl = process.env.FRONTEND_URL || "https://www.reifexa.de";
-        const token = generateUnsubscribeToken(normalizedEmail);
-
-        const existing = await NewsletterSubscriber.findOne({ email: normalizedEmail });
-        let leadStatus = "new";
-
-        // CASE 1: Already subscribed
-        if (existing && existing.status === "subscribed") {
-            leadStatus = "already_subscribed";
-        }
-
-        // CASE 2: Previously unsubscribed
-        if (existing && existing.status === "unsubscribed") {
-            existing.status = "subscribed";
-            existing.reSubscribedAt = new Date();
-            existing.source = source || existing.source;
-            existing.ip = req.ip;
-            await existing.save();
-            leadStatus = "resubscribed";
-        }
-
-        // CASE 3: New user
-        if (!existing) {
-            await NewsletterSubscriber.create({
-                email: normalizedEmail,
-                status: "subscribed",
-                source: source || "footer_form",
-                ip: req.ip,
-                subscribedAt: new Date(),
-            });
-            leadStatus = "new";
-        }
-
-        let notified = false;
-        try {
-            const lead = await sendNewsletterLead({
-                email: normalizedEmail,
-                source: source || "footer_form",
-                ip: req.ip,
-                status: leadStatus,
-            });
-            notified = Boolean(lead.sent);
-        } catch (mailErr) {
-            console.error("[Newsletter LEAD MAIL]", mailErr.message);
-        }
-
-        let sheet = false;
-        try {
-            const saved = await upsertNewsletterLead({
-                email: normalizedEmail,
-                status: "subscribed",
-                source: source || existing?.source || "footer_form",
-                ip: req.ip || existing?.ip,
-                subscribedAt: existing?.subscribedAt || new Date(),
-                updatedAt: new Date(),
-            });
-            sheet = Boolean(saved.saved);
-        } catch (sheetErr) {
-            console.error("[Newsletter SHEET]", sheetErr.message);
-        }
-
-        // Confirmation to the subscriber stays on SendGrid when it is configured.
-        // A SendGrid failure must not hide a lead that was already saved.
-        if (leadStatus !== "already_subscribed" && process.env.SENDGRID_API_KEY && process.env.SENDGRID_FROM) {
+            let mail = "failed";
             try {
-                await sgMail.send({
-                    to: normalizedEmail,
-                    from: process.env.SENDGRID_FROM,
-                    subject: "Newsletter Anmeldung bestätigt!",
-                    html: `
-        <div style="font-family: Arial, sans-serif; color: #222;">
-          <h2>Vielen Dank für Ihre Anmeldung!</h2>
-          <p>Sie haben sich erfolgreich für unseren Newsletter angemeldet.</p>
-          <p>Wir freuen uns, Ihnen regelmäßig Neuigkeiten und exklusive Angebote zukommen zu lassen.</p>
-          <hr style="margin:20px 0;border:none;border-top:1px solid #ddd;" />
-          <p style="font-size:13px;color:#777;">
-            Wenn Sie keine weiteren E-Mails erhalten möchten,
-            können Sie sich jederzeit 
-            <a href="${frontendUrl}/unsubscribe?token=${token}" 
-               target="_blank" style="color:#007bff;">hier abmelden</a>.
-          </p>
-          <p style="font-size:13px;color:#777;">Ihr Team von Reifencheck.de</p>
-        </div>
-      `,
-                });
-            } catch (confirmErr) {
-                console.error("[Newsletter CONFIRM]", confirmErr.response?.body || confirmErr.message);
+                mail = await sendConfirmation(reader);
+            } catch (err) {
+                console.error("[Newsletter CONFIRM]", err.response?.body || err.message);
+            }
+            if (mail === "sent") {
+                await NewsletterSubscriber.updateOne({ _id: reader._id }, { $set: { expiresAt: new Date(now.getTime() + PENDING_DAYS * 86400000) } });
+            } else if (mail !== "recent") {
+                // no confirmation email possible: keep the address and tell the owner
+                await NewsletterSubscriber.updateOne({ _id: reader._id }, { $unset: { expiresAt: 1 } });
+                await shareLead(reader, back ? "resubscribed" : "new");
+                return res.status(202).json({ success: true, confirm: false, message: "Danke! Die Bestätigungs-E-Mail kommt in Kürze." });
             }
         }
-
-        const already = leadStatus === "already_subscribed";
-        res.status(already ? 200 : 201).json({
-            success: true,
-            notified,
-            sheet,
-            message: already
-                ? "Sie sind bereits für den Newsletter angemeldet!"
-                : "Danke! Sie wurden erfolgreich zum Newsletter hinzugefügt.",
-        });
+        res.status(202).json({ success: true, confirm: true, message: "Fast fertig: Bitte bestätigen Sie den Link in der E-Mail, die wir Ihnen geschickt haben." });
     } catch (err) {
-        console.error("[Newsletter ERROR]", err.response?.body || err.message);
-        res.status(500).json({
-            success: false,
-            message: "Serverfehler beim Hinzufügen der E-Mail.",
-        });
+        console.error("[Newsletter ERROR]", err.message);
+        res.status(500).json({ success: false, message: "Das hat nicht geklappt. Bitte versuchen Sie es später noch einmal." });
+    }
+};
+
+const settings = (reader) => ({ weekly: reader.weekly !== false, monthly: reader.monthly !== false, size: reader.size || "" });
+const badLink = (res) => res.status(400).json({ success: false, message: "Der Link ist ungültig oder abgelaufen." });
+
+/** @route POST /api/newsletter/confirm { token } */
+export const confirmNewsletter = async (req, res) => {
+    try {
+        const id = readToken(req.body.token, "confirm");
+        const reader = id && (await NewsletterSubscriber.findById(id));
+        // an old confirmation link must not bring back somebody who unsubscribed
+        if (!reader || reader.status === "unsubscribed") return badLink(res);
+        if (!reader.confirmedAt) {
+            Object.assign(reader, { status: "subscribed", confirmedAt: new Date(), confirmIp: resolveClientIp(req), expiresAt: undefined });
+            await reader.save();
+            shareLead(reader, reader.reSubscribedAt ? "resubscribed" : "new");
+        }
+        res.json({ success: true, token: new URL(readerLinks(id).manage).searchParams.get("token"), settings: settings(reader), sizes: SIZES });
+    } catch (err) {
+        console.error("[Newsletter CONFIRM]", err.message);
+        res.status(500).json({ success: false, message: "Serverfehler. Bitte versuchen Sie es später noch einmal." });
+    }
+};
+
+/** @route POST /api/newsletter/settings { token, weekly?, monthly?, size? }: without values it only reads */
+export const newsletterSettings = async (req, res) => {
+    try {
+        const { token, weekly, monthly, size } = req.body;
+        const id = readToken(token, "manage");
+        const reader = id && (await NewsletterSubscriber.findById(id));
+        if (!reader || reader.status !== "subscribed" || !reader.confirmedAt) return badLink(res);
+        if (typeof weekly === "boolean") reader.weekly = weekly;
+        if (typeof monthly === "boolean") reader.monthly = monthly;
+        if (size !== undefined) reader.size = cleanSize(size) || undefined;
+        if (reader.isModified()) await reader.save();
+        res.json({ success: true, settings: settings(reader), sizes: SIZES });
+    } catch (err) {
+        console.error("[Newsletter SETTINGS]", err.message);
+        res.status(500).json({ success: false, message: "Serverfehler. Bitte versuchen Sie es später noch einmal." });
     }
 };
 
 /**
- * @desc Secure unsubscribe (with token verification)
- * @route POST /api/newsletter/unsubscribe
+ * @desc Unsubscribe. The page sends the token in the body, mail programs (one-click) in the address.
+ * @route POST /api/newsletter/unsubscribe and POST /api/newsletter/one-click?token=
  */
 export const unsubscribeNewsletter = async (req, res) => {
     try {
-        const { token } = req.body;
+        const token = req.body?.token || req.query.token;
+        const id = readToken(token, "manage");
+        const email = id ? null : readOldToken(token);
+        if (!id && !email) return badLink(res);
 
-        if (!token)
-            return res
-                .status(400)
-                .json({ success: false, message: "Token erforderlich." });
-
-        const email = verifyUnsubscribeToken(token);
-        if (!email)
-            return res.status(400).json({
-                success: false,
-                message: "Ungültiger oder abgelaufener Link.",
-            });
-
-        const subscriber = await NewsletterSubscriber.findOneAndUpdate(
-            { email },
-            { status: "unsubscribed", unsubscribedAt: new Date() },
+        const reader = await NewsletterSubscriber.findOneAndUpdate(
+            id ? { _id: id } : { email },
+            { $set: { status: "unsubscribed", unsubscribedAt: new Date() }, $unset: { expiresAt: 1 } },
             { new: true }
         );
-
-        if (!subscriber) {
-            return res.status(404).json({
-                success: false,
-                message: "E-Mail-Adresse nicht gefunden.",
-            });
-        }
-
-        try {
-            await upsertNewsletterLead({
-                email: subscriber.email,
-                status: "unsubscribed",
-                source: subscriber.source,
-                ip: subscriber.ip,
-                subscribedAt: subscriber.subscribedAt,
-                updatedAt: subscriber.unsubscribedAt || new Date(),
-            });
-        } catch (sheetErr) {
-            console.error("[Newsletter SHEET]", sheetErr.message);
-        }
-
-        res.json({
-            success: true,
-            message: "Sie wurden erfolgreich vom Newsletter abgemeldet.",
-        });
+        if (!reader) return badLink(res);
+        shareSheet(reader);
+        res.json({ success: true, message: "Sie sind abgemeldet und bekommen keine E-Mails mehr von uns." });
     } catch (err) {
         console.error("[Newsletter Unsubscribe ERROR]", err.message);
-        res.status(500).json({
-            success: false,
-            message: "Serverfehler beim Abmelden.",
-        });
+        res.status(500).json({ success: false, message: "Serverfehler beim Abmelden." });
     }
 };
 
@@ -265,6 +213,7 @@ export const exportSubscribers = async (req, res) => {
                 { header: "IP", key: "ip" },
                 { header: "Subscribed At", key: "subscribedAt" },
                 { header: "Unsubscribed At", key: "unsubscribedAt" },
+                { header: "Confirmed At", key: "confirmedAt" },
             ];
 
             sheet.addRows(subscribers);
@@ -286,6 +235,7 @@ export const exportSubscribers = async (req, res) => {
                 "ip",
                 "subscribedAt",
                 "unsubscribedAt",
+                "confirmedAt",
             ];
             const csv = toCsv(subscribers, fields);
             res.header("Content-Type", "text/csv");
@@ -302,71 +252,32 @@ export const exportSubscribers = async (req, res) => {
 };
 
 /**
- * @desc Send campaign to subscribers
+ * @desc Send an own text to all confirmed readers (Admin)
  * @route POST /api/newsletter/send-campaign
  */
 export const sendCampaign = async (req, res) => {
     try {
-        const { subject, message, imageUrl } = req.body;
+        const subject = String(req.body.subject || "").replace(/[\r\n]+/g, " ").trim();
+        const message = String(req.body.message || "").trim();
+        if (!subject || !message) return res.status(400).json({ success: false, message: "Betreff und Nachricht sind erforderlich." });
+        if (!mailService()) return res.status(503).json({ success: false, message: "Kein E-Mail-Dienst eingerichtet (NEWSLETTER_SMTP_URL oder SENDGRID_API_KEY)." });
 
-        if (!subject || !message) {
-            return res.status(400).json({
-                success: false,
-                message: "Betreff und Nachricht sind erforderlich.",
-            });
+        const readers = await NewsletterSubscriber.find({ status: "subscribed", confirmedAt: { $type: "date" } }).select("email").lean();
+        if (!readers.length) return res.status(404).json({ success: false, message: "Noch keine bestätigten Abonnenten." });
+
+        let sent = 0;
+        for (const reader of readers) {
+            const links = readerLinks(String(reader._id));
+            try {
+                await sendMail({ to: reader.email, ...buildCampaign({ subject, message, imageUrl: req.body.imageUrl, links }), headers: unsubscribeHeaders(links) });
+                sent++;
+            } catch (err) {
+                console.error("[Send Campaign]", err.response?.body || err.message);
+            }
         }
-
-        const subscribers = await NewsletterSubscriber.find({
-            status: "subscribed",
-        });
-
-        if (!subscribers.length) {
-            return res.status(404).json({
-                success: false,
-                message: "Keine abonnierten Benutzer gefunden.",
-            });
-        }
-
-        const frontendUrl = process.env.FRONTEND_URL || "https://www.reifexa.de";
-
-        const emails = subscribers.map((s) => s.email);
-        const messages = emails.map((email) => {
-            const token = generateUnsubscribeToken(email);
-            return {
-                to: email,
-                from: process.env.SENDGRID_FROM,
-                subject,
-                html: `
-          <div style="font-family: Arial, sans-serif;">
-            <h2>${subject}</h2>
-            <p>${message}</p>
-            ${imageUrl
-                        ? `<div><img src="${imageUrl}" alt="Campaign" style="max-width:600px;width:100%;margin-top:10px;" /></div>`
-                        : ""
-                    }
-            <hr style="margin:20px 0;border:none;border-top:1px solid #ddd;" />
-            <p style="font-size:12px;color:#888;">
-              Sie erhalten diese E-Mail, weil Sie unseren Newsletter abonniert haben.
-              Wenn Sie keine weiteren E-Mails erhalten möchten,
-              können Sie sich jederzeit 
-              <a href="${frontendUrl}/unsubscribe?token=${token}" target="_blank" style="color:#007bff;">hier abmelden</a>.
-            </p>
-          </div>
-        `,
-            };
-        });
-
-        await sgMail.send(messages);
-
-        res.status(200).json({
-            success: true,
-            message: `Kampagne erfolgreich an ${emails.length} Abonnenten gesendet.`,
-        });
+        res.status(sent ? 200 : 502).json({ success: sent > 0, message: `An ${sent} von ${readers.length} bestätigten Abonnenten gesendet.` });
     } catch (err) {
-        console.error("[Send Campaign ERROR]", err.response?.body || err.message);
-        res.status(500).json({
-            success: false,
-            message: "Fehler beim Senden der Kampagne.",
-        });
+        console.error("[Send Campaign ERROR]", err.message);
+        res.status(500).json({ success: false, message: "Fehler beim Senden der Kampagne." });
     }
 };
