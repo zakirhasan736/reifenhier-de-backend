@@ -1,7 +1,7 @@
 import NewsletterSubscriber from '../../models/NewsletterSubscriber.js';
 import { mailService } from '../newsletter/mailer.js';
 
-const PAGE = 25;
+const PAGE = 10;
 const NOT_CONFIRMED = { status: { $in: ['subscribed', 'pending'] }, confirmedAt: null };
 /** What the owner wants to see: gets emails / has not confirmed yet / left. */
 export const FILTERS = {
