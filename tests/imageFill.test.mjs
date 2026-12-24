@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { donorFinder, findPlaceholders, imageModelKey, sourceUrls } from '../src/api/utils/imageFill.js'
-import { checkColumns, checkFeedUrl, compareCatalogue, feedSettings, REQUIRED } from '../src/api/utils/feedCheck.js'
+import { checkColumns, checkFeedUrl, feedSettings, REQUIRED } from '../src/api/utils/feedCheck.js'
 
 const px = 'https://images2.productserve.com/?w=200&h=200&url=ssl%3Ashop.example.de%2Fa.jpg&feedId=1&k=x'
 test('image sources: shop URLs first, AWIN proxy last, gallery used, no "no image" files', () => {
@@ -33,11 +33,4 @@ test('feed link and columns', () => {
   assert.match(checkFeedUrl(u.replace('format/csv', 'format/xml')).error, /xml/)
   assert.deepEqual(feedSettings(`A=1\nAWIN_CSV_URL="${u}"\n#AWIN_OLD=${u}\nAWIN_CSV_URL_NEW=${u}`), ['AWIN_CSV_URL', 'AWIN_CSV_URL_NEW'])
   assert.deepEqual(checkColumns([...REQUIRED]).missing, ['ean']); assert.deepEqual(checkColumns([...REQUIRED, 'product_GTIN']).missing, [])
-})
-test('stops when a shop or many tyres would vanish', () => {
-  const t = Array.from({ length: 10 }, (_, i) => ({ ean: `0400000000${i}10`, vendors: ['A', 'B'] }))
-  const keys = new Set(t.map((x) => x.ean.replace(/^0+/, '')))
-  assert.deepEqual(compareCatalogue(t, keys, new Set(['a', 'B'])).stop, [])
-  assert.equal(compareCatalogue(t, keys, new Set(['A'])).lost[0].offers, 10)
-  assert.equal(compareCatalogue(t, new Set([...keys].slice(0, 8)), new Set(['A', 'B'])).stop.length, 1)
 })

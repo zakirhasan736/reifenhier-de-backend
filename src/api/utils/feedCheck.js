@@ -1,5 +1,6 @@
 /** Checks of a new AWIN feed before anything is imported (pure, tested). Never returns the URL or the API key. */
 import { parseFeedUrl } from "./awinFeedDownload.js";
+import { feedKey, shopFilter } from "./feedPurge.js";
 import { IMAGE_FIELDS } from "./offerUtils.js";
 
 export const REQUIRED = ["aw_deep_link", "aw_product_id", "merchant_name", "merchant_id", "product_name", "brand_name", "search_price", "in_stock",
@@ -37,19 +38,28 @@ export function checkFeedUrl(url) {
 }
 
 /**
- * What would change: tyres that would vanish, new products and shops that are on the site but not in the feed.
- * `stop` = reasons not to import without --force.
+ * What the new feed changes. Shops and tyres that are not in it are removed on purpose.
+ * `stop` holds only what looks like a broken feed; `blocked` cannot be forced.
+ * @param tyres [{ ean, offers: [{ vendor, vendor_id }] }] @param listable keys that can be listed
  */
-export function compareCatalogue(tyres = [], feedKeys = new Set(), feedShops = new Set(), { maxLossPct = 10 } = {}) {
-    const norm = (v) => String(v || "").replace(/\D/g, "").replace(/^0+/, "");
-    const low = (v) => String(v || "").trim().toLowerCase();
-    const shops = new Set([...feedShops].map(low));
-    const gone = tyres.filter((t) => !feedKeys.has(norm(t.ean))).length;
+export function compareCatalogue(tyres = [], listable = new Set(), shops = [], { emptyFeeds = [], maxLossPct = 50 } = {}) {
+    const inFeed = shopFilter(shops);
     const lost = new Map();
-    for (const t of tyres) for (const v of new Set((t.vendors || []).filter(Boolean))) if (!shops.has(low(v))) lost.set(v, (lost.get(v) || 0) + 1);
+    let gone = 0;
+    for (const t of tyres) {
+        const kept = (t.offers || []).filter(inFeed);
+        if (!listable.has(feedKey(t.ean)) || !kept.length) gone++;
+        for (const v of new Set((t.offers || []).filter((o) => o.vendor && !inFeed(o)).map((o) => o.vendor.trim()))) lost.set(v, (lost.get(v) || 0) + 1);
+    }
     const lossPct = tyres.length ? (gone / tyres.length) * 100 : 0;
     const stop = [];
-    if (lossPct > maxLossPct) stop.push(`${gone} of ${tyres.length} tyres (${lossPct.toFixed(1)} %) are not in the new feed and would be removed`);
-    for (const [shop, n] of lost) stop.push(`${shop} is on the site with ${n} offers but not in the new feed`);
-    return { gone, lossPct, lost: [...lost].map(([shop, offers]) => ({ shop, offers })), stop };
+    if (lossPct > maxLossPct) stop.push(`${gone} of ${tyres.length} tyres (${lossPct.toFixed(1)} %) would be deleted. That looks like a wrong or incomplete feed`);
+    const empty = emptyFeeds.filter((n) => tyres.some((t) => (t.offers || []).some((o) => sameShop(o.vendor, n))));
+    if (empty.length) stop.push(`AWIN sent an empty feed for ${empty.join(", ")}. That can be a short problem at AWIN; the shop would be deleted`);
+    return {
+        gone, lossPct, lost: [...lost].map(([shop, offers]) => ({ shop, offers })).sort((a, b) => b.offers - a.offers), stop,
+        blocked: listable.size ? "" : "The new feed has no car tyre that can be listed. Without reifen.com in the feed the site only lists tyres of other shops when IMPORT_OTHER_SHOP_TYRES=1 is in .env. The site would be empty",
+    };
 }
+const plain = (v) => String(v || "").toLowerCase().replace(/\b(de|eu|gmbh)\b/g, "").replace(/[^a-z0-9]/g, "");
+const sameShop = (a, b) => plain(a) !== "" && plain(a) === plain(b);
