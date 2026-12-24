@@ -1,5 +1,6 @@
 import express from "express";
 import rateLimit from "express-rate-limit";
+import { requireAdmin } from '../../middleware/adminAuth.js';
 import {
     subscribeNewsletter,
     unsubscribeNewsletter,
@@ -51,7 +52,8 @@ router.post("/subscribe", newsletterLimiter, validateEmail, subscribeNewsletter)
 // ✅ Secure Unsubscribe — no email validation required
 router.post("/unsubscribe", newsletterLimiter, unsubscribeNewsletter);
 
-router.get("/subscribers", getSubscribers);
-router.get("/export", exportSubscribers);
-router.post("/send-campaign", sendCampaign);
+// Admin only: personal data and sending mail
+router.get("/subscribers", requireAdmin, getSubscribers);
+router.get("/export", requireAdmin, exportSubscribers);
+router.post("/send-campaign", requireAdmin, sendCampaign);
 export default router;

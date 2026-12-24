@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireAdmin } from '../../middleware/adminAuth.js';
 import {
     createBlog,
     getAllBlogs,
@@ -13,9 +14,9 @@ import {
 const router = express.Router();
 
 // Admin routes
-router.post('/create', upload.single('coverImage'), createBlog);
-router.put('/update/:id', upload.single('coverImage'), updateBlog);
-router.delete('/delete/:id', deleteBlog);
+router.post('/create', requireAdmin, upload.single('coverImage'), createBlog);
+router.put('/update/:id', requireAdmin, upload.single('coverImage'), updateBlog);
+router.delete('/delete/:id', requireAdmin, deleteBlog);
 router.get('/list', getAllBlogs);
 router.get('/slug/:slug', getSingleBlog);
 router.post('/track/:slug', trackBlogStats);
