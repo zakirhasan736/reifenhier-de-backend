@@ -21,6 +21,7 @@
     "blogs:check": "node scripts/blogs-check.mjs",
     "blogs:seed-2026": "node scripts/seed-blogs-reifen-2026.mjs",
     "blogs:seed-2027": "node scripts/seed-blogs-2027-reise-felgen.mjs",
+    "blogs:seed-weihnachten": "node scripts/seed-blogs-weihnachten-neujahr-2026.mjs",
     "blogs:seed-winter-preise": "node scripts/seed-blogs-winter-preise-2026.mjs",
     "awin:sync": "node scripts/awin-sync-now.mjs",
     "awin:check": "node scripts/awin-sync-now.mjs --check-only",
