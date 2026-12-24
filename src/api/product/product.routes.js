@@ -1,5 +1,6 @@
 import { getPriceIndex } from "./priceIndex.js";
 import express from "express";
+import { requireAdmin } from '../../middleware/adminAuth.js';
 import multer from "multer";
 import { getSeoLandings, getPriceHistory,
      productLists,
@@ -27,7 +28,7 @@ router.get("/sitemap-slugs", productSitemapSlugs);
 router.get("/go-lookup/:awProductId", goLookup);
 router.get("/product-details/:slug", getProductDetails);
 
-router.post("/upload-csv", upload.single("file"), uploadCsv);
+router.post("/upload-csv", requireAdmin, upload.single("file"), uploadCsv);
 
 // New: import progress
 router.get("/upload-csv-progress", getImportProgress);
@@ -44,7 +45,7 @@ router.get("/latest-products", getLatestProducts);
 
 // New: Latest winter products
 router.get("/sessions-products", getFeaturedProducts);
-router.put('/sessions-settings', updateFeaturedSettings);
+router.put('/sessions-settings', requireAdmin, updateFeaturedSettings);
 
 // Concrete paths must be registered before /:slug, otherwise Express
 // treats "filter-tyres" / "suggestions" as product slugs (404).
