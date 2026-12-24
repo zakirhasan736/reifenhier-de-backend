@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 
 let transporter;
 
-function getTransporter() {
+export function getTransporter() {
     const user = process.env.EMAIL_USER;
     const pass = process.env.EMAIL_PASS;
     if (!user || !pass) return null;

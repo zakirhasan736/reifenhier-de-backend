@@ -1,9 +1,12 @@
 import express from "express";
 import rateLimit from "express-rate-limit";
+import { resolveClientIp } from '../utils/affiliate.js';
 import { requireAdmin } from '../../middleware/adminAuth.js';
 import {
     subscribeNewsletter,
     unsubscribeNewsletter,
+    confirmNewsletter,
+    newsletterSettings,
     getSubscribers,
     exportSubscribers,
     sendCampaign,
@@ -19,6 +22,8 @@ const router = express.Router();
 const newsletterLimiter = rateLimit({
     windowMs: 60 * 1000, // 1 minute
     max: 5,
+    // behind the proxy every visitor has the same address: count per visitor
+    keyGenerator: (req) => resolveClientIp(req),
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -27,12 +32,21 @@ const newsletterLimiter = rateLimit({
     },
 });
 
+const linkLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 30,
+    keyGenerator: (req) => resolveClientIp(req),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { success: false, message: "Zu viele Anfragen. Bitte versuchen Sie es in einer Minute erneut." },
+});
+
 /**
  * ✉️ Input validator middleware
  */
 const validateEmail = (req, res, next) => {
     const { email } = req.body;
-    const valid = email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    const valid = typeof email === "string" && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 
     if (!valid) {
         return res
@@ -50,7 +64,11 @@ const validateEmail = (req, res, next) => {
 router.post("/subscribe", newsletterLimiter, validateEmail, subscribeNewsletter);
 
 // ✅ Secure Unsubscribe — no email validation required
-router.post("/unsubscribe", newsletterLimiter, unsubscribeNewsletter);
+router.post("/unsubscribe", linkLimiter, unsubscribeNewsletter);
+// Mail programs (Gmail, Yahoo) call this one from their own servers: no limit per address
+router.post("/one-click", unsubscribeNewsletter);
+router.post("/confirm", linkLimiter, confirmNewsletter);
+router.post("/settings", linkLimiter, newsletterSettings);
 
 // Admin only: personal data and sending mail
 router.get("/subscribers", requireAdmin, getSubscribers);
