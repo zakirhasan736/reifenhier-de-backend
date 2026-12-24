@@ -14,7 +14,8 @@ import { sendConfirmation } from "./issue.js";
 function toCsv(rows, fields) {
     const escape = (value) => {
         if (value == null) return "";
-        const s = value instanceof Date ? value.toISOString() : String(value);
+        let s = value instanceof Date ? value.toISOString() : String(value);
+        if (/^[=+\-@\t]/.test(s)) s = `'${s}`; // Excel must not read a cell as a formula
         if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
         return s;
     };
